@@ -100,6 +100,15 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
   #bottomNav button.on{background:var(--accent2);border-color:var(--accent2)}
   .toast{bottom:calc(86px + env(safe-area-inset-bottom))}
 }
+/* ---- pocket stacks: front card + duplicates behind ---- */
+.pt .cnt{display:grid;grid-template-columns:24px 1fr 24px;align-items:center;gap:2px;margin-top:3px}
+.pt .cnt .pl{font-size:11px;text-align:center;padding:4px 1px;border-radius:5px;background:var(--panel2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt .cnt .pl.rev{background:linear-gradient(90deg,rgba(120,180,255,.3),rgba(255,140,220,.3),rgba(255,230,120,.3))}
+.pt .cnt .pl.holo{background:linear-gradient(90deg,rgba(255,203,5,.35),rgba(255,255,255,.12))}
+.pt .cnt button{padding:4px 0;font-size:14px;min-width:0}
+.pt .cnt b{text-align:center;font-size:14px}
+.pt .adds{display:flex;gap:3px;margin-top:3px}
+.pt .adds button{flex:1;padding:4px 2px;font-size:11px;color:var(--dim)}
 /* ---- printing quick marking ---- */
 .pt .prBtn{width:100%;margin-top:3px;padding:5px 4px;font-size:11px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pt .prBtn.foil{border-color:var(--accent);background:rgba(255,203,5,.14)}
@@ -1139,7 +1148,7 @@ $("peGo").onclick = () => {
 
 // ----- page review -----
 function startPage(canvases, cols, rows, extra = {}) {
-  page = {cols, rows, ...extra, cells: canvases.map(cv => ({canvas: cv, thumb: thumbOf(cv, cv.width, cv.height), state: "reading", list: [], pick: null, printing: null, qty: 0}))};
+  page = {cols, rows, ...extra, cells: canvases.map(cv => ({canvas: cv, thumb: thumbOf(cv, cv.width, cv.height), state: "reading", list: [], pick: null, printing: null, counts: {}}))};
   $("prAdjust").hidden = !page.source;
   $("prGrid").style.setProperty("--cols", cols);
   $("pageReview").hidden = false; renderPage();
@@ -1155,9 +1164,25 @@ function startPage(canvases, cols, rows, extra = {}) {
     if (page === pg) renderPage();
   })).then(() => { if (page === pg) { pg.secs = ((performance.now() - t0) / 1000).toFixed(0); renderPage(); } });
 }
+// A pocket holds a front card (cell.printing = its finish) plus any duplicates behind it.
+// cell.counts = {printing: how many}, e.g. {"Reverse Holofoil": 1, "Normal": 3}
+const total = cell => Object.values(cell.counts || {}).reduce((a, b) => a + b, 0);
 function setPick(cell, c, printing) {
-  cell.pick = c; cell.printing = printing || defaultPrinting(c, cell.foil && foilPrinting(c, cell.foil)); if (!cell.qty) cell.qty = 1;
+  const had = Math.max(1, total(cell));
+  cell.pick = c; cell.printing = printing || defaultPrinting(c, cell.foil && foilPrinting(c, cell.foil));
   cell.userPrint = !!printing;
+  // keep how many cards were in the pocket: front card + the rest behind
+  cell.counts = {[cell.printing]: 1};
+  if (had > 1) { const b = behindPrinting(c, cell.printing); cell.counts[b] = (cell.counts[b] || 0) + had - 1; }
+}
+// the finish for cards behind the front one: Normal if the card has it, otherwise the front's finish
+function behindPrinting(c, front) { return matchPrinting(c, "Normal") || front; }
+// change the front card's finish: move one card from the old finish to the new one
+function setFront(cell, p) {
+  if (!cell.pick || p === cell.printing) return;
+  const old = cell.printing, n = cell.counts[old] || 0;
+  if (n > 0) { cell.counts[old] = n - 1; if (!cell.counts[old]) delete cell.counts[old]; cell.counts[p] = (cell.counts[p] || 0) + 1; }
+  cell.printing = p;
 }
 // a foil reading -> the matching printing, only if this card actually comes in more than one finish
 function foilPrinting(c, kind) {
@@ -1169,16 +1194,25 @@ function applyFoil(results) {
   results.forEach((kind, i) => {
     const cell = page.cells[i]; if (!cell || !kind) return;
     cell.foil = kind;
-    if (cell.pick && !cell.userPrint) { const m = foilPrinting(cell.pick, kind); if (m) cell.printing = m; }
+    if (cell.pick && !cell.userPrint) { const m = foilPrinting(cell.pick, kind); if (m) setFront(cell, m); }
   });
   renderPage();
+}
+// one counter row per finish in the pocket (front finish first), then quick "+finish" buttons for duplicates behind
+function stackHtml(cell) {
+  const ps = cell.pick.pr.map(p => p[0]);
+  const rows = Object.keys(cell.counts).sort((a, b) => (b === cell.printing) - (a === cell.printing) || ps.indexOf(a) - ps.indexOf(b));
+  if (!rows.length) rows.push(cell.printing);
+  const html = rows.map(p => `<div class="cnt"><button data-dp="${esc(p)}" data-d="-1">−</button><span class="pl ${printClass(p)}">${esc(shortPrint(p))} <b>${cell.counts[p] || 0}</b></span><button data-dp="${esc(p)}" data-d="1">+</button></div>`).join("");
+  const adds = ps.filter(p => !cell.counts[p] && p !== cell.printing);
+  return html + (adds.length ? `<div class="adds">${adds.slice(0, 3).map(p => `<button data-addp="${esc(p)}" title="add one ${esc(p)} behind">+${esc(shortPrint(p))}</button>`).join("")}</div>` : "");
 }
 function renderPage() {
   if (!page) return;
   const reading = page.cells.filter(c => c.state === "reading").length;
   const unsure = page.cells.filter(c => c.state === "unsure").length;
   $("prStatus").textContent = reading ? `Reading cards… ${page.cells.length - reading}/${page.cells.length} done`
-    : `${unsure ? `${unsure} card${unsure > 1 ? "s" : ""} with a yellow border may be wrong: tap the picture to change it. ` : "All cards matched. "}Set how many of each you have.${page.secs ? ` (read in ${page.secs}s)` : ""}`;
+    : `${unsure ? `${unsure} card${unsure > 1 ? "s" : ""} with a yellow border may be wrong: tap the picture to change it. ` : "All cards matched. "}“Front” is the card you see; use +Norm / +Rev for copies behind it.${page.secs ? ` (read in ${page.secs}s)` : ""}`;
   $("prGrid").innerHTML = page.cells.map((cell, i) => {
     const c = cell.pick, pr = c && c.pr.find(p => p[0] === cell.printing);
     return `<div class="pt ${cell.state}" data-i="${i}">
@@ -1186,12 +1220,12 @@ function renderPage() {
         ${cell.state === "reading" ? `<div class="busy">reading…</div>` : !c ? `<div class="busy">no match<br>tap to search</div>` : ""}</div>
       <div class="nm">${c ? esc(baseName(c.n)) : "—"}</div>
       <div class="st">${c ? `${esc(c.num)} · ${esc(c.set.code || c.set.name)}${pr && pr[1] != null ? " · $" + pr[1].toFixed(2) : ""}` : "&nbsp;"}</div>
-      ${c ? `<button class="prBtn ${printClass(cell.printing)} ${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "foil" : ""}" data-cycle title="Tap to switch printing">${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "✨ " : ""}${esc(shortPrint(cell.printing))}${c.pr.length > 1 ? " ⇄" : ""}</button>` : `<button class="prBtn" disabled>—</button>`}
-      <div class="qty"><button data-d="-1" ${c ? "" : "disabled"}>−</button><b>${cell.qty}</b><button data-d="1" ${c ? "" : "disabled"}>+</button></div>
+      ${c ? `<button class="prBtn ${printClass(cell.printing)} ${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "foil" : ""}" data-cycle title="The card in front: tap to switch its finish">Front: ${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "✨ " : ""}${esc(shortPrint(cell.printing))}${c.pr.length > 1 ? " ⇄" : ""}</button>` : `<button class="prBtn" disabled>—</button>`}
+      ${c ? stackHtml(cell) : `<div class="cnt"><button disabled>−</button><span class="pl">—</span><button disabled>+</button></div>`}
     </div>`;
   }).join("");
-  const n = page.cells.reduce((a, c) => a + (c.pick ? c.qty : 0), 0);
-  const val = page.cells.reduce((a, c) => { const p = c.pick && c.pick.pr.find(p => p[0] === c.printing); return a + (p && p[1] ? p[1] * c.qty : 0); }, 0);
+  const n = page.cells.reduce((a, c) => a + (c.pick ? total(c) : 0), 0);
+  const val = page.cells.reduce((a, c) => a + (c.pick ? Object.entries(c.counts).reduce((v, [p, k]) => { const x = c.pick.pr.find(q => q[0] === p); return v + (x && x[1] ? x[1] * k : 0); }, 0) : 0), 0);
   $("prTotal").textContent = `${n} card${n === 1 ? "" : "s"} · ${money(val)}`;
   $("prAdd").textContent = reading ? "Reading…" : `Add ${n} card${n === 1 ? "" : "s"}`;
   $("prAdd").disabled = !!reading || !n;
@@ -1201,9 +1235,16 @@ function renderPage() {
 }
 $("prGrid").addEventListener("click", e => {
   const t = e.target.closest(".pt"); if (!t) return; const cell = page.cells[+t.dataset.i];
-  if (e.target.dataset.d) { cell.qty = Math.max(0, Math.min(99, cell.qty + +e.target.dataset.d)); return renderPage(); }
-  if (e.target.closest("[data-cycle]") && cell.pick) {   // tap = next printing
-    const ps = cell.pick.pr.map(p => p[0]); cell.printing = ps[(ps.indexOf(cell.printing) + 1) % ps.length]; cell.userPrint = true;
+  const dp = e.target.closest("[data-dp]");
+  if (dp && cell.pick) {   // − / + on one finish
+    const p = dp.dataset.dp; cell.counts[p] = Math.max(0, Math.min(99, (cell.counts[p] || 0) + +dp.dataset.d));
+    if (!cell.counts[p] && p !== cell.printing) delete cell.counts[p];
+    return renderPage();
+  }
+  const ap = e.target.closest("[data-addp]");
+  if (ap && cell.pick) { const p = ap.dataset.addp; cell.counts[p] = (cell.counts[p] || 0) + 1; return renderPage(); }
+  if (e.target.closest("[data-cycle]") && cell.pick) {   // tap = next finish for the front card
+    const ps = cell.pick.pr.map(p => p[0]); setFront(cell, ps[(ps.indexOf(cell.printing) + 1) % ps.length]); cell.userPrint = true;
     return renderPage();
   }
   if (e.target.closest("[data-alt]") && cell.state !== "reading") openAlt(+t.dataset.i);
@@ -1212,8 +1253,8 @@ $("prSetAll").addEventListener("click", e => {
   const b = e.target.closest("[data-all]"); if (!b || !page) return;
   const want = b.dataset.all;
   for (const cell of page.cells) if (cell.pick) {
-    if (want === "auto") { cell.userPrint = false; cell.printing = defaultPrinting(cell.pick, cell.foil && foilPrinting(cell.pick, cell.foil)); }
-    else { const m = matchPrinting(cell.pick, want); if (m) { cell.printing = m; cell.userPrint = true; } }
+    if (want === "auto") { cell.userPrint = false; setFront(cell, defaultPrinting(cell.pick, cell.foil && foilPrinting(cell.pick, cell.foil))); }
+    else { const m = matchPrinting(cell.pick, want); if (m) { setFront(cell, m); cell.userPrint = true; } }
   }
   store.set("prefPrinting", want); renderPref();   // remembered for the next pages / cards
   renderPage();
@@ -1232,7 +1273,7 @@ $("prAdjust").onclick = () => {   // re-do this page with hand-placed corners
 };
 $("prAdd").onclick = () => {
   let n = 0;
-  for (const cell of page.cells) if (cell.pick && cell.qty > 0) { addCard(cell.pick, cell.printing, cell.qty, true); n += cell.qty; }
+  for (const cell of page.cells) if (cell.pick) for (const [p, k] of Object.entries(cell.counts)) if (k > 0) { addCard(cell.pick, p, k, true); n += k; }
   save(); toast(`Added ${n} cards from this page`);
   try { navigator.vibrate && navigator.vibrate([30, 40, 30]); } catch {}
   closePage();
@@ -1255,7 +1296,7 @@ $("altList").addEventListener("click", e => {
   setPick(cell, byId.get(+cand.dataset.id), p ? p.dataset.p : null); cell.state = "sure";
   $("altSheet").hidden = true; renderPage();
 });
-$("altEmpty").onclick = () => { const cell = page.cells[altIdx]; cell.pick = null; cell.qty = 0; cell.state = "empty"; $("altSheet").hidden = true; renderPage(); };
+$("altEmpty").onclick = () => { const cell = page.cells[altIdx]; cell.pick = null; cell.counts = {}; cell.state = "empty"; $("altSheet").hidden = true; renderPage(); };
 $("altClose").onclick = () => $("altSheet").hidden = true;
 
 // ----- full-resolution photo from the phone's own camera app -----

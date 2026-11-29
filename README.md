@@ -25,6 +25,14 @@ It then opens full-screen like a normal app. After the first load it also works 
 - If a card can't be matched, type it in the search box, e.g. `charizard 4/102` or `umbreon vmax evolving`.
 - In **Collection**, change printing, condition and quantity. The list is saved on that phone, in that browser.
 
+### Copies behind the front card
+Each pocket on the check-the-page screen is a small stack:
+- **Front: Rev ⇄** is the card you see. Tap it to switch its finish.
+- Each finish in the pocket has its own counter, e.g. `− Rev 1 +` and `− Norm 3 +`.
+- **+Norm / +Rev / +Holo** adds a copy behind the front card (a new counter appears). Tap + again for more.
+- Switching the front's finish (by tap, ✨ foil check or the Whole page buttons) only moves the front card. The copies behind stay as they are.
+- Each finish becomes its own line in the collection and the Collectr CSV.
+
 ### Holo / reverse holo
 A photo can't show which finish a card is (Normal and Reverse Holo share one TCGplayer picture), so:
 - Cards that only come in one finish are set automatically.
