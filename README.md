@@ -25,6 +25,13 @@ It then opens full-screen like a normal app. After the first load it also works 
 - If a card can't be matched, type it in the search box, e.g. `charizard 4/102` or `umbreon vmax evolving`.
 - In **Collection**, change printing, condition and quantity. The list is saved on that phone, in that browser.
 
+### Holo / reverse holo
+A photo can't show which finish a card is (Normal and Reverse Holo share one TCGplayer picture), so:
+- Cards that only come in one finish are set automatically.
+- **Tap a card's printing button** on the check-the-page screen to switch it (Norm → Rev → Holo…).
+- **Whole page: Normal / Reverse / Holo / Auto** sets every card on the page at once (only to finishes that card actually comes in). Your choice is remembered for the next pages. **New cards as…** on the camera screen sets the same default.
+- **✨ Foil check (beta):** after the shot, tilt the phone slowly for a second. Foil shifts colour as the light angle changes and ink doesn't: changes in the artwork suggest **Holo**, changes everywhere except the artwork suggest **Reverse**. Suggestions are marked ✨ and you can tap to change them. Tested only on simulated foil so far (84% right on unseen test pages), so check the ✨ ones.
+
 ### How cards are recognized
 1. **Picture search.** Every TCGplayer card image has a fingerprint (MobileNetV2 features, `build_index.py`). The photo's fingerprint is compared against all ~27,000.
 2. **Keypoint check.** When the top artworks are close, fine details are matched between the photo and each candidate image (ORB + RANSAC).

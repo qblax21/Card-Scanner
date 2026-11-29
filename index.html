@@ -100,6 +100,15 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
   #bottomNav button.on{background:var(--accent2);border-color:var(--accent2)}
   .toast{bottom:calc(86px + env(safe-area-inset-bottom))}
 }
+/* ---- printing quick marking ---- */
+.pt .prBtn{width:100%;margin-top:3px;padding:5px 4px;font-size:11px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt .prBtn.foil{border-color:var(--accent);background:rgba(255,203,5,.14)}
+.pt .prBtn.rev{background:linear-gradient(90deg,rgba(120,180,255,.25),rgba(255,140,220,.25),rgba(255,230,120,.25))}
+.pt .prBtn.holo{background:linear-gradient(90deg,rgba(255,203,5,.3),rgba(255,255,255,.12))}
+#prSetAll{margin-top:6px;gap:5px}
+#prSetAll button,#prefRow button{padding:4px 9px;font-size:12px}
+#prSetAll button.on,#prefRow button.on{background:var(--accent2);border-color:var(--accent2)}
+.foilTag{font-size:10px;color:var(--accent)}
 /* ---- live detection ---- */
 #overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #liveMsg{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.7);color:#fff;padding:5px 12px;border-radius:20px;font-size:13px;white-space:nowrap;pointer-events:none}
@@ -174,6 +183,9 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
           <button id="btnShot">📸 Phone camera (sharper)</button>
           <select id="camSel" title="Camera"></select>
           <label class="hint"><input type="checkbox" id="autoCap" checked> auto-capture</label>
+          <label class="hint" title="After the shot, tilt the phone a little: foil changes colour, ink doesn't."><input type="checkbox" id="foilChk"> ✨ foil check (beta)</label>
+        </div>
+        <div class="row" id="prefRow" style="margin-top:6px"><span class="hint">New cards as:</span><button data-pref="auto">Auto</button><button data-pref="Normal">Normal</button><button data-pref="Reverse Holofoil">Reverse</button><button data-pref="Holofoil">Holo</button>
           <label class="hint" id="autoAddLbl"><input type="checkbox" id="autoAdd" checked> auto-add confident matches</label>
           <input type="file" id="shot" accept="image/*" capture="environment" hidden>
         </div>
@@ -224,7 +236,8 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
   <div class="ovFoot"><button id="peCancel">Cancel</button><span class="grow hint" id="peLeft"></span><button class="primary" id="peGo">Scan cards</button></div>
 </div>
 <div id="pageReview" class="overlay" hidden>
-  <div class="ovHead"><b>Check the page</b><div class="hint" id="prStatus"></div></div>
+  <div class="ovHead"><b>Check the page</b><div class="hint" id="prStatus"></div>
+    <div class="row" id="prSetAll"><span class="hint">Whole page:</span><button data-all="Normal">Normal</button><button data-all="Reverse Holofoil">Reverse</button><button data-all="Holofoil">Holo</button><button data-all="auto">Auto</button></div></div>
   <div class="ovBody"><div id="prGrid"></div></div>
   <div class="ovFoot"><button id="prCancel">Discard</button><button id="prAdjust" title="Move the page corners by hand">Adjust</button><span class="grow hint" id="prTotal"></span><button class="primary" id="prAdd">Add cards</button></div>
 </div>
@@ -571,7 +584,9 @@ async function pump() {
     const r = await job();
     item.list = r.list;
     item.status = r.list.length ? (r.confident ? "✅ confident" : "🤔 pick one") + (r.nums && r.nums.length ? ` · read number: ${r.nums.join(", ")}` : "") : "❌ couldn't read it — try manual search, or rescan with better light";
-    if (r.confident && $("autoAdd").checked) { addCard(r.list[0].c); removeItem(item.qid); }
+    item.foil = r.foil;
+    if (r.foil && r.foil !== "normal") item.status += ` · ✨ looks ${r.foil === "reverse" ? "reverse holo" : "holo"}`;
+    if (r.confident && $("autoAdd").checked) { addCard(r.list[0].c, r.foil ? foilPrinting(r.list[0].c, r.foil) : null); removeItem(item.qid); }
   } catch (e) { item.status = "error: " + e.message; console.error(e); }
   busy = false; renderQueue(); pump();
 }
@@ -605,10 +620,29 @@ $("queue").addEventListener("click", e => {
 });
 
 // ---------- collection ----------
-function defaultPrinting(c) {
+function defaultPrinting(c, kind) {
   const ps = c.pr.map(p => p[0]);
+  const want = kind || store.get("prefPrinting", "auto");
+  if (want && want !== "auto") { const m = matchPrinting(c, want); if (m) return m; }
   return ps.includes("Normal") ? "Normal" : ps.includes("Holofoil") ? "Holofoil" : ps[0] || "Normal";
 }
+// "Holofoil" also covers 1st Edition / Unlimited Holofoil; "Normal" also covers 1st Edition / Unlimited
+function matchPrinting(c, want) {
+  const ps = c.pr.map(p => p[0]);
+  if (ps.includes(want)) return want;
+  if (want === "Holofoil") return ps.find(p => /Holofoil/.test(p) && !/Reverse/.test(p)) || null;
+  if (want === "Normal") return ps.find(p => !/Holofoil/.test(p)) || null;
+  return null;
+}
+const printClass = p => /Reverse/.test(p) ? "rev" : /Holofoil/.test(p) ? "holo" : "";
+function renderPref() {
+  const v = store.get("prefPrinting", "auto");
+  document.querySelectorAll("#prefRow [data-pref]").forEach(b => b.classList.toggle("on", b.dataset.pref === v));
+}
+document.getElementById("prefRow").addEventListener("click", e => {
+  const b = e.target.closest("[data-pref]"); if (!b) return;
+  store.set("prefPrinting", b.dataset.pref); renderPref();
+});
 function addCard(c, printing, qty = 1, quiet = false) {
   printing = printing || defaultPrinting(c);
   const cond = $("defCond").value, lang = $("defLang").value;
@@ -784,6 +818,115 @@ async function liveTick() {
   } catch (e) { console.warn(e); }
   live.timer = setTimeout(liveTick, 90);
 }
+// ----- foil check (beta): watch how each card's colours change while the phone tilts -----
+// Foil reflects differently as the angle changes; printed ink doesn't. Holo = the artwork changes,
+// reverse holo = everything except the artwork changes, normal = neither.
+$("foilChk").checked = store.get("foilChk", false);
+$("foilChk").onchange = e => store.set("foilChk", e.target.checked);
+const FOIL = {frames: 9, ms: 1700, w: 40, h: 56, minMove: .012, holo: 2.0, rev: .5, ratio: 3};   // hue-swing thresholds, tuned on simulated foil + glare
+async function foilBurst(isPage, onMsg) {
+  const v = $("video"), {cols, rows} = layout();
+  const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight)), fw = Math.round(v.videoWidth * k), fh = Math.round(v.videoHeight * k);
+  const fc = document.createElement("canvas"); fc.width = fw; fc.height = fh;
+  const fg = fc.getContext("2d", {willReadFrequently: true});
+  const samples = [], quadsSeen = [], t0 = Date.now(); let ref = null;
+  let moved = 0;
+  // keep watching until there's been enough tilt and enough frames (at most 3.5 s)
+  while ((Date.now() - t0 < FOIL.ms || samples.length < FOIL.frames || moved < Math.max(fw, fh) * FOIL.minMove) && Date.now() - t0 < 3500 && samples.length < FOIL.frames * 3) {
+    onMsg && onMsg(`✨ Tilt the phone slowly… ${Math.min(99, Math.round((Date.now() - t0) / FOIL.ms * 100))}%`);
+    fg.drawImage(v, 0, 0, fw, fh);
+    const quads = await detectCards(fc, fw, fh, 480);
+    let cells = null;
+    if (isPage) {
+      // the pockets are fixed by the first good frame; later frames are matched to them by position,
+      // so a pocket always means the same card even when a frame finds a different set of cards
+      if (!ref) { const g = fitGrid(quads, cols, rows, fw, fh); if (g && g.found >= Math.max(2, Math.ceil(cols * rows * .34))) ref = g.cells.map(q => ({q, c: quadCenter(q)})); }
+      if (ref && quads.length) cells = trackCells(ref, quads);
+    }
+    else { const big = quads.filter(q => quadArea(q) > fw * fh * .08).sort((a, b) => quadArea(b) - quadArea(a))[0]; if (big) cells = [big]; }
+    if (cells) {
+      const sp = fg.getImageData(0, 0, fw, fh).data;
+      samples.push(cells.map(q => smallCard(sp, fw, fh, q)));
+      quadsSeen.push(cells);
+      moved = Math.max(moved, ...cells[0].map((p, j) => Math.hypot(p[0] - quadsSeen[0][0][j][0], p[1] - quadsSeen[0][0][j][1])));
+    }
+    await new Promise(r => setTimeout(r, 60));
+  }
+  if (samples.length < 5) return {results: null, why: "card not seen long enough"};
+  // did the phone actually move? (corner travel relative to frame size)
+  if (moved < Math.max(fw, fh) * FOIL.minMove) return {results: null, why: "no tilt"};
+  const n = samples[0].length;
+  const stats = [];
+  const results = Array.from({length: n}, (_, i) => { const k = foilKind(samples.map(s => s[i])); stats.push(foilKind.last); return k; });
+  return {results, stats, frames: samples.length};
+}
+// match this frame's detected cards to the reference pockets (after removing the overall camera shift)
+function trackCells(ref, quads) {
+  const size = Math.sqrt(quadArea(ref[0].q)), qc = quads.map(quadCenter);
+  const dx = [], dy = [];
+  for (const c of qc) { let best = null, bd = Infinity; for (const r of ref) { const d = dist(c, r.c); if (d < bd) { bd = d; best = r; } } if (bd < size) { dx.push(c[0] - best.c[0]); dy.push(c[1] - best.c[1]); } }
+  if (!dx.length) return null;
+  const med = a => a.sort((p, q) => p - q)[a.length >> 1], sx = med(dx), sy = med(dy);
+  return ref.map(r => {
+    const want = [r.c[0] + sx, r.c[1] + sy];
+    let best = -1, bd = size * .3;
+    qc.forEach((c, i) => { const d = dist(c, want); if (d < bd) { bd = d; best = i; } });
+    return best >= 0 ? quads[best] : r.q.map(p => [p[0] + sx, p[1] + sy]);
+  });
+}
+function smallCard(sp, W, H, quad) {   // card -> W x H RGB, brightness-normalised and lightly blurred
+  const {w, h} = FOIL, map = quadMap(quad), out = new Float32Array(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let [sx, sy] = map((x + .5) / w, (y + .5) / h);
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {   // 3x3 box: tolerate small misalignment
+      const ix = Math.min(W - 1, Math.max(0, Math.round(sx + dx * 2))), iy = Math.min(H - 1, Math.max(0, Math.round(sy + dy * 2))), k = (iy * W + ix) * 4;
+      r += sp[k]; g += sp[k + 1]; b += sp[k + 2]; c++;
+    }
+    const o = (y * w + x) * 3; out[o] = r / c; out[o + 1] = g / c; out[o + 2] = b / c;
+  }
+  let m = 0; for (const v of out) m += v; m = m / out.length || 1;
+  for (let i = 0; i < out.length; i++) out[i] /= m;
+  return out;
+}
+function foilKind(frames) {
+  // Block colour averages (robust to a pixel or two of jitter), as chromaticity (hue/saturation only),
+  // so white sleeve glare counts much less than the rainbow shift of real foil.
+  const {w, h} = FOIL, n = frames.length;
+  const blockVar = (x0, x1, y0, y1, bx, by) => {
+    const vals = [];
+    for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) {
+      const xa = Math.round((x0 + (x1 - x0) * i / bx) * w), xb = Math.round((x0 + (x1 - x0) * (i + 1) / bx) * w);
+      const ya = Math.round((y0 + (y1 - y0) * j / by) * h), yb = Math.round((y0 + (y1 - y0) * (j + 1) / by) * h);
+      const ang = [];
+      for (const f of frames) {
+        let cx = 0, cy = 0, wsum = 0;
+        for (let y = ya; y < yb; y++) for (let x = xa; x < xb; x++) {
+          const o = (y * w + x) * 3, R = f[o], G = f[o + 1], B = f[o + 2], mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+          const sat = mx ? (mx - mn) / mx : 0; if (sat < .12) continue;           // (near) colourless: no hue
+          // hue angle; white glare washes colour out but keeps the hue, foil sweeps through hues
+          const hue = Math.atan2(Math.sqrt(3) * (G - B), 2 * R - G - B);
+          cx += sat * Math.cos(hue); cy += sat * Math.sin(hue); wsum += sat;
+        }
+        if (wsum < (xb - xa) * (yb - ya) * .05) continue;                    // block has (almost) no colour this frame
+        ang.push(Math.atan2(cy, cx));
+      }
+      if (ang.length < 4) continue;
+      const mc = ang.reduce((p, q) => p + Math.cos(q), 0) / ang.length, ms = ang.reduce((p, q) => p + Math.sin(q), 0) / ang.length;
+      vals.push((1 - Math.hypot(mc, ms)) * 100);                            // circular variance of the hue, x100
+    }
+    if (!vals.length) return 0;
+    vals.sort((p, q) => p - q); return vals[vals.length >> 1];   // median block
+  };
+  const art = blockVar(.12, .88, .14, .48, 3, 2), text = blockVar(.12, .88, .58, .86, 3, 2);
+  let kind = "normal";
+  if (art > FOIL.holo && art > FOIL.ratio * text) kind = "holo";
+  else if (text > FOIL.rev && text > FOIL.ratio * art) kind = "reverse";
+  else if (art > FOIL.holo && text > FOIL.rev) kind = null;      // everything shifts hue (full-art / textured foil): no call
+  foilKind.last = {art, text, kind};
+  return kind;
+}
+
 async function liveCapture(isPage) {
   const v = $("video");
   const cv = toCanvas(v, v.videoWidth, v.videoHeight, 4000);
@@ -792,13 +935,22 @@ async function liveCapture(isPage) {
   const quads = await detectCards(cv, cv.width, cv.height, 1000);
   if (isPage) {
     const {cols, rows} = layout(), r = guideRect().video, k = cv.width / v.videoWidth;
-    return pageFromImage(cv, [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => [x * k, y * k]), fitGrid(quads, cols, rows, cv.width, cv.height));
+    // foil check first (on the camera view, nothing else running), then open the review
+    const res = $("foilChk").checked ? await foilBurst(true, liveMsg) : null;
+    await pageFromImage(cv, [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => [x * k, y * k]), fitGrid(quads, cols, rows, cv.width, cv.height));
+    if (res && page) {
+      page.foilMsg = res.results ? "✨ Foil check done: suggestions are marked ✨." : res.why === "no tilt" ? "✨ No tilt seen, so foil wasn't checked." : "✨ Foil check: lost track of the page.";
+      if (res.results) applyFoil(res.results); else renderPage();
+    }
+    return;
   }
   const fa = cv.width * cv.height, big = quads.filter(q => quadArea(q) > fa * .08).sort((a, b) => quadArea(b) - quadArea(a))[0];
   if (!big) return;
   live.waitClear = true;
   const card = warpQuad(cv, big, 630, 880, PAD);
-  enqueue(thumbOf(card, card.width, card.height), () => identify(card, card.width, card.height, PAD / (1 + 2 * PAD)));
+  let foil = null;
+  if ($("foilChk").checked) { const res = await foilBurst(false, liveMsg); foil = res.results ? res.results[0] : null; }
+  enqueue(thumbOf(card, card.width, card.height), async () => { const r = await identify(card, card.width, card.height, PAD / (1 + 2 * PAD)); r.foil = foil; return r; });
 }
 // a single-card photo: find the card in it if we can, otherwise use the whole picture
 async function identifyPhoto(cv) {
@@ -1004,7 +1156,22 @@ function startPage(canvases, cols, rows, extra = {}) {
   })).then(() => { if (page === pg) { pg.secs = ((performance.now() - t0) / 1000).toFixed(0); renderPage(); } });
 }
 function setPick(cell, c, printing) {
-  cell.pick = c; cell.printing = printing || defaultPrinting(c); if (!cell.qty) cell.qty = 1;
+  cell.pick = c; cell.printing = printing || defaultPrinting(c, cell.foil && foilPrinting(c, cell.foil)); if (!cell.qty) cell.qty = 1;
+  cell.userPrint = !!printing;
+}
+// a foil reading -> the matching printing, only if this card actually comes in more than one finish
+function foilPrinting(c, kind) {
+  const ps = c.pr.map(p => p[0]); if (ps.length < 2) return null;
+  return matchPrinting(c, kind === "reverse" ? "Reverse Holofoil" : kind === "holo" ? "Holofoil" : "Normal");
+}
+function applyFoil(results) {
+  if (!page) return;
+  results.forEach((kind, i) => {
+    const cell = page.cells[i]; if (!cell || !kind) return;
+    cell.foil = kind;
+    if (cell.pick && !cell.userPrint) { const m = foilPrinting(cell.pick, kind); if (m) cell.printing = m; }
+  });
+  renderPage();
 }
 function renderPage() {
   if (!page) return;
@@ -1019,7 +1186,7 @@ function renderPage() {
         ${cell.state === "reading" ? `<div class="busy">reading…</div>` : !c ? `<div class="busy">no match<br>tap to search</div>` : ""}</div>
       <div class="nm">${c ? esc(baseName(c.n)) : "—"}</div>
       <div class="st">${c ? `${esc(c.num)} · ${esc(c.set.code || c.set.name)}${pr && pr[1] != null ? " · $" + pr[1].toFixed(2) : ""}` : "&nbsp;"}</div>
-      ${c ? `<select data-f="printing">${c.pr.map(p => `<option ${p[0] === cell.printing ? "selected" : ""}>${esc(p[0])}</option>`).join("")}</select>` : `<select disabled><option>—</option></select>`}
+      ${c ? `<button class="prBtn ${printClass(cell.printing)} ${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "foil" : ""}" data-cycle title="Tap to switch printing">${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "✨ " : ""}${esc(shortPrint(cell.printing))}${c.pr.length > 1 ? " ⇄" : ""}</button>` : `<button class="prBtn" disabled>—</button>`}
       <div class="qty"><button data-d="-1" ${c ? "" : "disabled"}>−</button><b>${cell.qty}</b><button data-d="1" ${c ? "" : "disabled"}>+</button></div>
     </div>`;
   }).join("");
@@ -1028,11 +1195,28 @@ function renderPage() {
   $("prTotal").textContent = `${n} card${n === 1 ? "" : "s"} · ${money(val)}`;
   $("prAdd").textContent = reading ? "Reading…" : `Add ${n} card${n === 1 ? "" : "s"}`;
   $("prAdd").disabled = !!reading || !n;
+  const pref = store.get("prefPrinting", "auto");
+  document.querySelectorAll("#prSetAll [data-all]").forEach(b => b.classList.toggle("on", b.dataset.all === pref));
+  if (page.foilMsg) $("prStatus").textContent = page.foilMsg + " " + $("prStatus").textContent;
 }
 $("prGrid").addEventListener("click", e => {
   const t = e.target.closest(".pt"); if (!t) return; const cell = page.cells[+t.dataset.i];
   if (e.target.dataset.d) { cell.qty = Math.max(0, Math.min(99, cell.qty + +e.target.dataset.d)); return renderPage(); }
+  if (e.target.closest("[data-cycle]") && cell.pick) {   // tap = next printing
+    const ps = cell.pick.pr.map(p => p[0]); cell.printing = ps[(ps.indexOf(cell.printing) + 1) % ps.length]; cell.userPrint = true;
+    return renderPage();
+  }
   if (e.target.closest("[data-alt]") && cell.state !== "reading") openAlt(+t.dataset.i);
+});
+$("prSetAll").addEventListener("click", e => {
+  const b = e.target.closest("[data-all]"); if (!b || !page) return;
+  const want = b.dataset.all;
+  for (const cell of page.cells) if (cell.pick) {
+    if (want === "auto") { cell.userPrint = false; cell.printing = defaultPrinting(cell.pick, cell.foil && foilPrinting(cell.pick, cell.foil)); }
+    else { const m = matchPrinting(cell.pick, want); if (m) { cell.printing = m; cell.userPrint = true; } }
+  }
+  store.set("prefPrinting", want); renderPref();   // remembered for the next pages / cards
+  renderPage();
 });
 $("prGrid").addEventListener("change", e => {
   const t = e.target.closest(".pt"); if (!t || e.target.dataset.f !== "printing") return;
@@ -1081,6 +1265,7 @@ $("shot").onchange = e => { const f = [...e.target.files]; e.target.value = ""; 
   else for (const file of f) enqueue(null, async () => { const b = await createImageBitmap(file, {imageOrientation: "from-image"}); const it = queue.find(i => i.status === "reading card…"); if (it) { it.thumb = thumbOf(b, b.width, b.height); renderQueue(); } return identifyPhoto(toCanvas(b, b.width, b.height, 2400)); });
 };
 updateLayoutUI();
+renderPref();
 
 // ---------- manual search ----------
 let searchItem = null, sTimer = 0;

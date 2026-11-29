@@ -115,3 +115,49 @@ window.e2eBench = async (nPages, seed0 = 500, opts = {}) => {
   }
   return {cards: n, exact: (100 * ok / n).toFixed(1) + '%', rightArt: (100 * artOk / n).toFixed(1) + '%', markedSure: (100 * sure / n).toFixed(0) + '%', sureButWrong: sureWrong, secPerPage: (t / nPages / 1000).toFixed(1), vias, miss: miss.slice(0, 20)};
 };
+// Animated "tilting phone" view of a page photo with simulated foil. kinds[i] = "holo" | "reverse" | "normal"
+// Returns a canvas to feed into captureStream(). Sleeve glare (opts.glare) moves over every card.
+window.foilStream = (p, kinds, opts = {}) => {
+  const W = opts.w || 1440, H = opts.h || 1920, c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d"), sx = W / p.canvas.width, sy = H / p.canvas.height, t0 = performance.now();
+  const poly = (q, map, pts) => { g.beginPath(); pts.forEach(([u, v], k) => { const [x, y] = map(u, v); (k ? g.lineTo : g.moveTo).call(g, x * sx, y * sy); }); g.closePath(); };
+  const art = [[.08, .1], [.92, .1], [.92, .52], [.08, .52]];
+  function frame() {
+    const now = performance.now(), start = opts.waitForPrompt ? window.__tiltAt : t0 + (opts.steadyMs || 0);
+    if (opts.waitForPrompt && !window.__tiltAt && /Tilt/.test(document.getElementById("liveMsg").textContent)) window.__tiltAt = now;
+    const tilt = start && now > start ? Math.sin((now - start) / 1000 * 2.2) : 0;   // hold still until told to tilt
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "#333"; g.fillRect(0, 0, W, H);
+    // camera drift while tilting (moves the page ~4% of the frame)
+    g.setTransform(1 + tilt * .01, tilt * .006, -tilt * .004, 1 + tilt * .01, tilt * W * .025, tilt * H * .012);
+    g.drawImage(p.canvas, 0, 0, W, H);
+    p.truth.forEach((tr, i) => {
+      if (!tr || !kinds[i] || kinds[i] === "normal") return;
+      const map = quadMap(tr.quad);
+      const [ax, ay] = map(.5 + tilt * .9, .3), [bx, by] = map(.5 - tilt * .9, .8);
+      const gr = g.createLinearGradient(ax * sx, ay * sy, bx * sx, by * sy);
+      ["#ff3c3c", "#ffd23c", "#3cff6e", "#3cc8ff", "#b43cff", "#ff3c3c"].forEach((col, k) => gr.addColorStop(k / 5, col));
+      g.save(); g.globalCompositeOperation = "screen"; g.globalAlpha = opts.foilAlpha ?? .32;
+      if (kinds[i] === "holo") poly(tr.quad, map, art);
+      else { g.beginPath(); [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([u, v], k) => { const [x, y] = map(u, v); (k ? g.lineTo : g.moveTo).call(g, x * sx, y * sy); }); g.closePath();
+             [[.08, .1], [.08, .52], [.92, .52], [.92, .1]].forEach(([u, v], k) => { const [x, y] = map(u, v); (k ? g.lineTo : g.moveTo).call(g, x * sx, y * sy); }); g.closePath(); }
+      g.fillStyle = gr; g.fill("evenodd"); g.restore();
+    });
+    if (opts.glare !== false) {   // sleeve glare sweeping across the page
+      const gx = (.5 + tilt * .45) * W, gy = (.4 - tilt * .2) * H, gl = g.createRadialGradient(gx, gy, 0, gx, gy, W * .25);
+      gl.addColorStop(0, `rgba(255,255,255,${opts.glareAlpha ?? .35})`); gl.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = gl; g.fillRect(-W, -H, 3 * W, 3 * H);
+    }
+  }
+  frame(); c.timer = setInterval(frame, 50);
+  return c;
+};
+// Run the foil burst against a simulated stream; returns per-card {want, got, art, text}
+window.foilTest = async (seed, kinds, opts = {}) => {
+  const p = await TP.make(seed, {photoW: 1440, photoH: 1920, renderScale: 1});
+  const c = foilStream(p, kinds, opts), v = $("video");
+  v.srcObject = c.captureStream(20); stream = v.srcObject; await new Promise(r => setTimeout(r, 600));
+  const res = await foilBurst(true); clearInterval(c.timer);
+  const st = res.stats || [];
+  return {why: res.why, frames: res.frames, ok: kinds.filter((k, i) => res.results && res.results[i] === k).length + "/" + kinds.length,
+    cells: kinds.map((k, i) => `${k}->${res.results ? res.results[i] : "-"} art=${st[i]?.art?.toFixed(3)} text=${st[i]?.text?.toFixed(3)}`)};
+};
