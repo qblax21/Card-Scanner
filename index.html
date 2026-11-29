@@ -246,7 +246,8 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
 </div>
 <div id="pageReview" class="overlay" hidden>
   <div class="ovHead"><b>Check the page</b><div class="hint" id="prStatus"></div>
-    <div class="row" id="prSetAll"><span class="hint">Whole page:</span><button data-all="Normal">Normal</button><button data-all="Reverse Holofoil">Reverse</button><button data-all="Holofoil">Holo</button><button data-all="auto">Auto</button></div></div>
+    <div class="row" id="prSetAll"><span class="hint">Whole page:</span><button data-all="Normal">Normal</button><button data-all="Reverse Holofoil">Reverse</button><button data-all="Holofoil">Holo</button><button data-all="auto">Auto</button></div>
+    <label class="hint" id="stackLbl" style="display:block;margin-top:6px"><input type="checkbox" id="stackChk"> Copies behind the front card (count each finish separately)</label></div>
   <div class="ovBody"><div id="prGrid"></div></div>
   <div class="ovFoot"><button id="prCancel">Discard</button><button id="prAdjust" title="Move the page corners by hand">Adjust</button><span class="grow hint" id="prTotal"></span><button class="primary" id="prAdd">Add cards</button></div>
 </div>
@@ -1177,6 +1178,17 @@ function setPick(cell, c, printing) {
 }
 // the finish for cards behind the front one: Normal if the card has it, otherwise the front's finish
 function behindPrinting(c, front) { return matchPrinting(c, "Normal") || front; }
+// Pocket mode (remembered per phone): off = one finish + one quantity per pocket (default),
+// on = front card + copies behind, counted per finish
+const stackMode = () => store.get("stackMode", false);
+$("stackChk").checked = stackMode();
+$("stackChk").onchange = e => { store.set("stackMode", e.target.checked); renderPage(); };
+// switch a pocket's finish: stack mode moves just the front card, simple mode moves the whole quantity
+function switchFinish(cell, p) {
+  if (!cell.pick || p === cell.printing) return;
+  if (stackMode() || Object.keys(cell.counts).length > 1) return setFront(cell, p);
+  const n = total(cell); cell.counts = {[p]: n}; cell.printing = p;
+}
 // change the front card's finish: move one card from the old finish to the new one
 function setFront(cell, p) {
   if (!cell.pick || p === cell.printing) return;
@@ -1194,13 +1206,16 @@ function applyFoil(results) {
   results.forEach((kind, i) => {
     const cell = page.cells[i]; if (!cell || !kind) return;
     cell.foil = kind;
-    if (cell.pick && !cell.userPrint) { const m = foilPrinting(cell.pick, kind); if (m) setFront(cell, m); }
+    if (cell.pick && !cell.userPrint) { const m = foilPrinting(cell.pick, kind); if (m) switchFinish(cell, m); }
   });
   renderPage();
 }
 // one counter row per finish in the pocket (front finish first), then quick "+finish" buttons for duplicates behind
 function stackHtml(cell) {
   const ps = cell.pick.pr.map(p => p[0]);
+  // simple mode: one quantity for the pocket (unless this pocket already holds several finishes)
+  if (!stackMode() && Object.keys(cell.counts).length <= 1)
+    return `<div class="cnt"><button data-dp="${esc(cell.printing)}" data-d="-1">−</button><span class="pl">Qty <b>${cell.counts[cell.printing] || 0}</b></span><button data-dp="${esc(cell.printing)}" data-d="1">+</button></div>`;
   const rows = Object.keys(cell.counts).sort((a, b) => (b === cell.printing) - (a === cell.printing) || ps.indexOf(a) - ps.indexOf(b));
   if (!rows.length) rows.push(cell.printing);
   const html = rows.map(p => `<div class="cnt"><button data-dp="${esc(p)}" data-d="-1">−</button><span class="pl ${printClass(p)}">${esc(shortPrint(p))} <b>${cell.counts[p] || 0}</b></span><button data-dp="${esc(p)}" data-d="1">+</button></div>`).join("");
@@ -1212,7 +1227,7 @@ function renderPage() {
   const reading = page.cells.filter(c => c.state === "reading").length;
   const unsure = page.cells.filter(c => c.state === "unsure").length;
   $("prStatus").textContent = reading ? `Reading cards… ${page.cells.length - reading}/${page.cells.length} done`
-    : `${unsure ? `${unsure} card${unsure > 1 ? "s" : ""} with a yellow border may be wrong: tap the picture to change it. ` : "All cards matched. "}“Front” is the card you see; use +Norm / +Rev for copies behind it.${page.secs ? ` (read in ${page.secs}s)` : ""}`;
+    : `${unsure ? `${unsure} card${unsure > 1 ? "s" : ""} with a yellow border may be wrong: tap the picture to change it. ` : "All cards matched. "}${stackMode() ? "“Front” is the card you see; use +Norm / +Rev for copies behind it." : "Tap a finish to switch it; set how many you have."}${page.secs ? ` (read in ${page.secs}s)` : ""}`;
   $("prGrid").innerHTML = page.cells.map((cell, i) => {
     const c = cell.pick, pr = c && c.pr.find(p => p[0] === cell.printing);
     return `<div class="pt ${cell.state}" data-i="${i}">
@@ -1220,7 +1235,7 @@ function renderPage() {
         ${cell.state === "reading" ? `<div class="busy">reading…</div>` : !c ? `<div class="busy">no match<br>tap to search</div>` : ""}</div>
       <div class="nm">${c ? esc(baseName(c.n)) : "—"}</div>
       <div class="st">${c ? `${esc(c.num)} · ${esc(c.set.code || c.set.name)}${pr && pr[1] != null ? " · $" + pr[1].toFixed(2) : ""}` : "&nbsp;"}</div>
-      ${c ? `<button class="prBtn ${printClass(cell.printing)} ${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "foil" : ""}" data-cycle title="The card in front: tap to switch its finish">Front: ${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "✨ " : ""}${esc(shortPrint(cell.printing))}${c.pr.length > 1 ? " ⇄" : ""}</button>` : `<button class="prBtn" disabled>—</button>`}
+      ${c ? `<button class="prBtn ${printClass(cell.printing)} ${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "foil" : ""}" data-cycle title="Tap to switch the finish">${stackMode() ? "Front: " : ""}${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "✨ " : ""}${esc(shortPrint(cell.printing))}${c.pr.length > 1 ? " ⇄" : ""}</button>` : `<button class="prBtn" disabled>—</button>`}
       ${c ? stackHtml(cell) : `<div class="cnt"><button disabled>−</button><span class="pl">—</span><button disabled>+</button></div>`}
     </div>`;
   }).join("");
@@ -1244,7 +1259,7 @@ $("prGrid").addEventListener("click", e => {
   const ap = e.target.closest("[data-addp]");
   if (ap && cell.pick) { const p = ap.dataset.addp; cell.counts[p] = (cell.counts[p] || 0) + 1; return renderPage(); }
   if (e.target.closest("[data-cycle]") && cell.pick) {   // tap = next finish for the front card
-    const ps = cell.pick.pr.map(p => p[0]); setFront(cell, ps[(ps.indexOf(cell.printing) + 1) % ps.length]); cell.userPrint = true;
+    const ps = cell.pick.pr.map(p => p[0]); switchFinish(cell, ps[(ps.indexOf(cell.printing) + 1) % ps.length]); cell.userPrint = true;
     return renderPage();
   }
   if (e.target.closest("[data-alt]") && cell.state !== "reading") openAlt(+t.dataset.i);
@@ -1253,8 +1268,8 @@ $("prSetAll").addEventListener("click", e => {
   const b = e.target.closest("[data-all]"); if (!b || !page) return;
   const want = b.dataset.all;
   for (const cell of page.cells) if (cell.pick) {
-    if (want === "auto") { cell.userPrint = false; setFront(cell, defaultPrinting(cell.pick, cell.foil && foilPrinting(cell.pick, cell.foil))); }
-    else { const m = matchPrinting(cell.pick, want); if (m) { setFront(cell, m); cell.userPrint = true; } }
+    if (want === "auto") { cell.userPrint = false; switchFinish(cell, defaultPrinting(cell.pick, cell.foil && foilPrinting(cell.pick, cell.foil))); }
+    else { const m = matchPrinting(cell.pick, want); if (m) { switchFinish(cell, m); cell.userPrint = true; } }
   }
   store.set("prefPrinting", want); renderPref();   // remembered for the next pages / cards
   renderPage();
