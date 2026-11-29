@@ -19,6 +19,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -27,11 +28,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: pip install onnxruntime numpy pillow
       - run: python build_db.py
+      # Fingerprints of every card picture are kept between runs; only new cards get processed.
+      # (The first run downloads and fingerprints all ~28k card images: about 20-30 minutes.)
+      - uses: actions/cache/restore@v4
+        with:
+          path: cache/emb.npz
+          key: fingerprints-${{ hashFiles('model/features.onnx', 'build_index.py') }}-${{ github.run_id }}
+          restore-keys: fingerprints-${{ hashFiles('model/features.onnx', 'build_index.py') }}-
+      - run: python build_index.py
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: cache/emb.npz
+          key: fingerprints-${{ hashFiles('model/features.onnx', 'build_index.py') }}-${{ github.run_id }}
       - name: Collect site files
         run: |
-          mkdir _site
-          cp -r index.html manifest.json sw.js icons data _site/
+          mkdir -p _site/model
+          cp -r index.html vision.js manifest.json sw.js icons data _site/
+          cp model/features.onnx _site/model/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

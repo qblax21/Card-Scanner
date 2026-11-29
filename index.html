@@ -13,6 +13,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <title>Card Scanner</title>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="vision.js"></script>
 <style>
 :root{--bg:#111318;--panel:#1b1e26;--panel2:#232733;--line:#2f3442;--text:#e8eaf0;--dim:#9aa1b2;--accent:#ffcb05;--accent2:#3b82f6;--good:#22c55e;--bad:#ef4444}
 *{box-sizing:border-box} [hidden]{display:none!important}
@@ -99,6 +100,10 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
   #bottomNav button.on{background:var(--accent2);border-color:var(--accent2)}
   .toast{bottom:calc(86px + env(safe-area-inset-bottom))}
 }
+/* ---- live detection ---- */
+#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#liveMsg{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.7);color:#fff;padding:5px 12px;border-radius:20px;font-size:13px;white-space:nowrap;pointer-events:none}
+#guide.dim{opacity:.25}
 /* ---- binder pages ---- */
 .modeRow{margin-bottom:10px}
 #guide.page::before,#guide.page::after{display:none}
@@ -161,13 +166,14 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
         </select>
       </div>
       <div id="paneCam">
-        <div id="camWrap"><video id="video" autoplay playsinline muted></video><div id="guide"></div>
+        <div id="camWrap"><video id="video" autoplay playsinline muted></video><div id="guide"></div><canvas id="overlay"></canvas><div id="liveMsg" hidden></div>
           <div id="camMsg"><div><button class="blue" id="btnCamStart">Start camera</button><p class="hint" id="camHint"></p></div></div>
         </div>
         <div class="row" style="margin-top:8px">
           <button class="primary" id="btnSnap" disabled><span id="snapLbl">Scan card</span> <kbd>Space</kbd></button>
           <button id="btnShot">📸 Phone camera (sharper)</button>
           <select id="camSel" title="Camera"></select>
+          <label class="hint"><input type="checkbox" id="autoCap" checked> auto-capture</label>
           <label class="hint" id="autoAddLbl"><input type="checkbox" id="autoAdd" checked> auto-add confident matches</label>
           <input type="file" id="shot" accept="image/*" capture="environment" hidden>
         </div>
@@ -220,7 +226,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
 <div id="pageReview" class="overlay" hidden>
   <div class="ovHead"><b>Check the page</b><div class="hint" id="prStatus"></div></div>
   <div class="ovBody"><div id="prGrid"></div></div>
-  <div class="ovFoot"><button id="prCancel">Discard</button><span class="grow hint" id="prTotal"></span><button class="primary" id="prAdd">Add cards</button></div>
+  <div class="ovFoot"><button id="prCancel">Discard</button><button id="prAdjust" title="Move the page corners by hand">Adjust</button><span class="grow hint" id="prTotal"></span><button class="primary" id="prAdd">Add cards</button></div>
 </div>
 <div id="altSheet" class="sheet" hidden>
   <div class="row" style="justify-content:space-between"><b>Pick the right card</b><button id="altClose">Done</button></div>
@@ -257,8 +263,15 @@ const normNum = s => {
   return (m[1] || "") + m[2] + (m[4] ? "/" + (m[3] || "") + m[4] : "");
 };
 
+// data/version.json holds content hashes, so big files can be cached until they actually change
+let versionP = null;
+function dataVersion() {
+  if (!versionP) versionP = fetch("data/version.json", {cache: "no-store"}).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  return versionP;
+}
+async function dataUrl(key, path) { const v = (await dataVersion())[key]; return v ? `${path}?v=${v}` : path; }
 async function loadDb() {
-  const r = await fetch("data/cards.json");
+  const r = await fetch(await dataUrl("cards", "data/cards.json"));
   if (!r.ok) throw new Error("data/cards.json missing — run: py build_db.py");
   DB = await r.json(); SETS = DB.sets;
   const nameMap = new Map();
@@ -305,8 +318,8 @@ function findNumbers(text) {
   return {nums: [...new Set(out)], totals: [...totals]};
 }
 // Prefer the main-set printing over promo / reprint / variant copies with the same number
-const variantPenalty = c => (/\(|\s-\s\d{4}/.test(c.n.replace(/\s*-\s*[A-Z]*\d+\/\S+$/, "")) ? .15 : 0) +
-  (/Miscellaneous|Prize Pack|World Championship|Trainer Kit|Deck Exclusives|League|Battle Academy|Jumbo/i.test(c.set.name) ? .35 : /Promo|Deck/i.test(c.set.name) ? .1 : 0);
+const variantPenalty = c => (/\(|\[|\s-\s\d{4}/.test(c.n.replace(/\s*-\s*[A-Z]*\d+\/\S+$/, "")) ? .15 : 0) +
+  (/Miscellaneous|Prize Pack|World Championship|Trainer Kit|Deck Exclusives|Blister Exclusives|League|Championship|Battle Academy|Jumbo/i.test(c.set.name) ? .35 : /Promo|Deck/i.test(c.set.name) ? .1 : 0);
 
 function rank(text, topText = "") {
   const prep = s => s.split(/\n/).map(l => norm(l).replace(/ /g, "").replace(/(evolves|evolve|volves|from|putthiscardon|weakness|resistance|retreat).*/, "").replace(/.*(nintendo|creatures|gamefreak|illus).*/, "")).filter(l => l.length >= 3);
@@ -437,6 +450,92 @@ async function pictureCheck(r, photoSig) {
   return {...r, list: cands.slice(0, 40), all: null, confident};
 }
 
+// ---------- identify a card: picture search over every card, OCR only when the picture isn't decisive ----------
+const PIC = {sure: .80, gap: .045, art: .93, groups: 6};   // tuned with tools/eval_verify.py (strict = no wrong picks seen)
+// Identify one card: 1) picture search over every card  2) keypoint check of the closest few artworks
+// 3) for reprints with the same artwork, look for each candidate's card number in the text.
+async function identify(src, sw, sh, inset = 0, opts = {}) {
+  let V;
+  try { V = await getVision(); } catch (e) { console.warn("picture search unavailable, using text only", e); return ocrCard(src, sw, sh, inset); }
+  const ix = sw * inset, iy = sh * inset, cw = Math.round(sw - 2 * ix), ch = Math.round(sh - 2 * iy);
+  const card = document.createElement("canvas"); card.width = cw; card.height = ch;
+  card.getContext("2d").drawImage(src, ix, iy, cw, ch, 0, 0, cw, ch);
+  const q = await fingerprint(card, cw, ch), sims = await visualSearch(q);
+  const idx = [];   // best 60 by picture
+  for (let i = 0; i < sims.length; i++) if (idx.length < 60 || sims[i] > sims[idx[idx.length - 1]]) { idx.push(i); idx.sort((a, b) => sims[b] - sims[a]); if (idx.length > 60) idx.pop(); }
+  const cand = new Map();
+  const addC = (row, why) => { const c = byId.get(V.meta.ids[row]); if (c && !cand.has(c.id)) cand.set(c.id, {c, row, vis: sims[row], s: 4 * sims[row] - variantPenalty(c), why}); };
+  idx.forEach(i => addC(i, "picture"));
+  const order = () => [...cand.values()].sort((a, b) => b.s - a.s || b.c.id - a.c.id);
+  let list = order();
+  // artwork groups: identical pictures (reprints) share a group
+  const groups = [];
+  for (const x of list) {
+    const g = groups.find(g => pairSim(V, g[0].row, x.row) >= PIC.art);
+    if (g) g.push(x); else if (groups.length < PIC.groups) groups.push([x]);
+  }
+  const top = list[0];
+  const decisive = top && top.vis >= PIC.sure && (!groups[1] || top.vis - groups[1][0].vis >= PIC.gap);
+  let sure = decisive, how = "picture", inl = null;
+  if (!decisive && groups.length) {
+    // keypoint check on the best card of each artwork group
+    try {
+      inl = await keypointCheck(card, groups.map(g => g[0].c.id));
+      const ranked = groups.map(g => ({g, n: inl.get(g[0].c.id) || 0})).sort((a, b) => b.n - a.n);
+      const best = ranked[0], second = ranked[1] ? ranked[1].n : 0;
+      if (best.n >= 12 && best.n >= 1.5 * second) {
+        for (const x of best.g) x.s += 3;                     // this artwork wins
+        sure = best.n >= 25 && best.n >= 2 * second; how = "keypoints";
+      } else for (const r of ranked) for (const x of r.g) x.s += .004 * Math.min(r.n, 200);
+    } catch (e) { console.warn("keypoint check failed", e); }
+    list = order();
+  }
+  // reprints: same artwork in several sets -> which card number is printed?
+  const lead = groups.find(g => g.includes(list[0])) || [list[0]];
+  const prints = lead.filter((x, i, a) => a.findIndex(y => y.c.num === x.c.num && y.c.set.name === x.c.set.name) === i);
+  const realChoice = prints.filter(x => variantPenalty(x.c) < .3);      // ignore stamped/promo duplicates of the same card
+  let nums = [], text = "";
+  if ((realChoice.length > 1 && new Set(realChoice.map(x => x.c.nn)).size > 1) || opts.ocr) {
+    const r = await readNumbers(src, sw, sh);
+    text = r.text; nums = r.nums;
+    const hits = lead.map(x => ({x, h: numberSeen(x.c, r.compact)})).sort((a, b) => b.h - a.h);
+    if (hits[0] && hits[0].h >= .85) {
+      for (const {x, h} of hits) x.s += h >= .85 ? 2 * h : 0;
+      sure = sure || how === "keypoints"; how += "+number";
+    } else sure = false;                                       // can't tell the reprints apart: ask
+    list = order();
+  }
+  return {list: list.slice(0, 40), confident: !!sure && !!list.length, nums, text, via: how};
+}
+// Text from the bottom of the card, read in a few overlapping strips (the number is tiny)
+async function readNumbers(src, sw, sh) {
+  const t = 1400 / sh, jobs = [];
+  for (const [y, hgt] of [[.8, .2], [.86, .1], [.9, .1]]) jobs.push(recognize(crop(src, sw, sh, 0, y, 1, hgt, t * 2)));
+  const texts = (await Promise.all(jobs)).map(r => r.data.text), text = texts.join("\n");
+  const compact = text.toUpperCase().replace(/[|\Il]/g, "1").replace(/O/g, "0").replace(/\s+/g, "");
+  return {text, compact, nums: findNumbers(text).nums};
+}
+// how well a card's own number (e.g. 004/102, TG05/TG30, SWSH123) shows up in the text, 0..1
+function numberSeen(c, compact) {
+  const n = c.num.toUpperCase().replace(/\s+/g, ""), m = n.match(/^([A-Z]*)0*(\d+[A-Z]?)\/([A-Z]*)0*(\d+)$/);
+  const forms = new Set([n]);
+  if (m) { forms.add(`${m[1]}${m[2]}/${m[3]}${m[4]}`); forms.add(`${m[1]}${m[2].padStart(3, "0")}/${m[3]}${m[4].padStart(3, "0")}`); }
+  let best = 0; for (const f of forms) if (f.length >= 4) best = Math.max(best, approxSub(f, compact));
+  // the set size alone ("/102") still separates most reprint sets
+  if (m && best < .85) best = Math.max(best, .86 * approxSub("/" + m[3] + m[4], compact) * (approxSub(m[2], compact) > .6 ? 1 : .9));
+  return best;
+}
+
+async function ocrRank(src, sw, sh) {
+  const target = 1400 / sh;
+  const [top1, top2, bot] = await Promise.all([
+    recognize(crop(src, sw, sh, 0, 0, 1, .22, target * 1.2)),
+    recognize(crop(src, sw, sh, 0, 0, 1, .22, target * .75)),
+    recognize(crop(src, sw, sh, 0, .8, 1, .2, target * 1.8))]);
+  const topText = top1.data.text + "\n" + top2.data.text, text = topText + "\n" + bot.data.text;
+  return {text, ...rank(text, topText)};
+}
+
 async function ocrCard(src, sw, sh, inset = 0) {
   const target = 1400 / sh;  // normalise so the card is ~1400px tall
   // the name strip is read at two sizes: Tesseract misses some big title fonts at one size but not the other
@@ -471,7 +570,7 @@ async function pump() {
   try {
     const r = await job();
     item.list = r.list;
-    item.status = r.list.length ? `${r.confident ? "✅ confident" : "🤔 pick one"} · read number: ${r.nums.join(", ") || "none"}` : "❌ couldn't read it — try manual search, or rescan with better light";
+    item.status = r.list.length ? (r.confident ? "✅ confident" : "🤔 pick one") + (r.nums && r.nums.length ? ` · read number: ${r.nums.join(", ")}` : "") : "❌ couldn't read it — try manual search, or rescan with better light";
     if (r.confident && $("autoAdd").checked) { addCard(r.list[0].c); removeItem(item.qid); }
   } catch (e) { item.status = "error: " + e.message; console.error(e); }
   busy = false; renderQueue(); pump();
@@ -591,6 +690,8 @@ async function startCam(deviceId) {
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = await navigator.mediaDevices.getUserMedia({video: deviceId ? {deviceId: {exact: deviceId}, width: {ideal: 3840}, height: {ideal: 2160}} : {width: {ideal: 3840}, height: {ideal: 2160}, facingMode: "environment"}});
   $("video").srcObject = stream; $("camMsg").hidden = true; $("btnSnap").disabled = false;
+  getCV().catch(() => {}); getVision().catch(() => {});   // start loading the detector and the picture search
+  startLive();
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
   const cur = stream.getVideoTracks()[0].getSettings().deviceId;
   $("camSel").innerHTML = devs.map((d, i) => `<option value="${d.deviceId}" ${d.deviceId === cur ? "selected" : ""}>${esc(d.label || "Camera " + (i + 1))}</option>`).join("");
@@ -620,11 +721,95 @@ function snap() {
   const cv = document.createElement("canvas"); cv.width = r.w; cv.height = r.h;
   cv.getContext("2d").drawImage(v, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
   const thumb = thumbOf(cv, cv.width, cv.height);
-  enqueue(thumb, () => ocrCard(cv, cv.width, cv.height));
+  enqueue(thumb, () => identify(cv, cv.width, cv.height));
   $("camWrap").animate([{opacity: .3}, {opacity: 1}], 200);
 }
 $("btnSnap").onclick = snap;
 $("camWrap").addEventListener("click", e => { if (!e.target.closest("button")) snap(); });
+// ----- live: find cards in the video, outline them, capture automatically when held steady -----
+const live = {timer: 0, prev: null, steady: 0, waitClear: false, last: 0, running: false};
+$("autoCap").checked = store.get("autoCap", true);
+$("autoCap").onchange = e => { store.set("autoCap", e.target.checked); live.steady = 0; };
+function startLive() { if (!live.running) { live.running = true; liveTick(); } }
+function liveMsg(t) { const m = $("liveMsg"); m.hidden = !t; if (t) m.textContent = t; }
+function videoToScreen() {
+  const v = $("video"), box = $("camWrap").getBoundingClientRect();
+  const s = Math.min(box.width / v.videoWidth, box.height / v.videoHeight);
+  return {s, ox: (box.width - v.videoWidth * s) / 2, oy: (box.height - v.videoHeight * s) / 2, w: box.width, h: box.height};
+}
+function drawOverlay(quads, guessed) {
+  const o = $("overlay"), m = videoToScreen(), dpr = devicePixelRatio || 1;
+  o.width = m.w * dpr; o.height = m.h * dpr;
+  const g = o.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, m.w, m.h);
+  quads.forEach((q, i) => {
+    g.beginPath(); q.forEach(([x, y], k) => (k ? g.lineTo : g.moveTo).call(g, m.ox + x * m.s, m.oy + y * m.s)); g.closePath();
+    g.lineWidth = 3; g.strokeStyle = guessed && guessed[i] ? "rgba(255,203,5,.9)" : "#22c55e"; g.setLineDash(guessed && guessed[i] ? [6, 5] : []);
+    g.stroke(); g.fillStyle = guessed && guessed[i] ? "rgba(255,203,5,.08)" : "rgba(34,197,94,.12)"; g.fill();
+  });
+}
+async function liveTick() {
+  clearTimeout(live.timer);
+  const v = $("video");
+  const idle = !stream || !v.videoWidth || $("paneCam").hidden || !$("pageEdit").hidden || !$("pageReview").hidden || document.hidden || document.body.classList.contains("showColl");
+  if (idle) { drawOverlay([]); liveMsg(""); live.steady = 0; live.timer = setTimeout(liveTick, 300); return; }
+  try {
+    const {cols, rows, page: isPage} = layout(), n = cols * rows;
+    const quads = await detectCards(v, v.videoWidth, v.videoHeight, 480);
+    let shown = [], guessed = null, ready = false, key = null;
+    if (isPage) {
+      const grid = fitGrid(quads, cols, rows, v.videoWidth, v.videoHeight);
+      if (grid && grid.found >= Math.max(2, Math.ceil(n * .34))) {
+        shown = grid.cells; guessed = grid.guessed; key = grid.cells; ready = true;
+        liveMsg(`Found ${grid.found}/${n} cards — hold steady`);
+      } else liveMsg(quads.length ? `Found ${quads.length}/${n} — fit the whole page in view` : "Point at a binder page");
+    } else {
+      // the biggest card near the middle
+      const fa = v.videoWidth * v.videoHeight;
+      const big = quads.filter(q => quadArea(q) > fa * .08).sort((a, b) => quadArea(b) - quadArea(a))[0];
+      if (big) { shown = [big]; key = [big]; ready = true; } else live.waitClear = false;   // card gone: ready for the next one
+      liveMsg(live.waitClear ? "Got it — next card" : big ? "Hold steady…" : "Show one card");
+    }
+    $("guide").classList.toggle("dim", shown.length > 0);
+    drawOverlay(shown, guessed);
+    // steady = corners moved less than 1.5% of the frame since the last look
+    if (ready && live.prev && key.length === live.prev.length) {
+      const moved = Math.max(...key.flatMap((q, i) => q.map((p, j) => Math.hypot(p[0] - live.prev[i][j][0], p[1] - live.prev[i][j][1]))));
+      live.steady = moved < Math.max(v.videoWidth, v.videoHeight) * .015 ? live.steady + 1 : 0;
+    } else live.steady = 0;
+    live.prev = ready ? key : null;
+    if (ready && $("autoCap").checked && live.steady >= 3 && !live.waitClear && Date.now() - live.last > 1500) {
+      live.steady = 0; live.last = Date.now();
+      await liveCapture(isPage);
+    }
+  } catch (e) { console.warn(e); }
+  live.timer = setTimeout(liveTick, 90);
+}
+async function liveCapture(isPage) {
+  const v = $("video");
+  const cv = toCanvas(v, v.videoWidth, v.videoHeight, 4000);
+  $("camWrap").animate([{opacity: .3}, {opacity: 1}], 250);
+  try { navigator.vibrate && navigator.vibrate(25); } catch {}
+  const quads = await detectCards(cv, cv.width, cv.height, 1000);
+  if (isPage) {
+    const {cols, rows} = layout(), r = guideRect().video, k = cv.width / v.videoWidth;
+    return pageFromImage(cv, [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => [x * k, y * k]), fitGrid(quads, cols, rows, cv.width, cv.height));
+  }
+  const fa = cv.width * cv.height, big = quads.filter(q => quadArea(q) > fa * .08).sort((a, b) => quadArea(b) - quadArea(a))[0];
+  if (!big) return;
+  live.waitClear = true;
+  const card = warpQuad(cv, big, 630, 880, PAD);
+  enqueue(thumbOf(card, card.width, card.height), () => identify(card, card.width, card.height, PAD / (1 + 2 * PAD)));
+}
+// a single-card photo: find the card in it if we can, otherwise use the whole picture
+async function identifyPhoto(cv) {
+  try {
+    const quads = await detectCards(cv, cv.width, cv.height, 1000), fa = cv.width * cv.height;
+    const big = quads.filter(q => quadArea(q) > fa * .15).sort((a, b) => quadArea(b) - quadArea(a))[0];
+    if (big) { const card = warpQuad(cv, big, 630, 880, PAD); return identify(card, card.width, card.height, PAD / (1 + 2 * PAD)); }
+  } catch (e) { console.warn(e); }
+  return identify(cv, cv.width, cv.height);
+}
+
 function thumbOf(src, w, h) { const t = document.createElement("canvas"); t.width = 180; t.height = Math.round(180 * h / w); t.getContext("2d").drawImage(src, 0, 0, t.width, t.height); return t.toDataURL("image/jpeg", .7); }
 
 // ---------- photos ----------
@@ -643,7 +828,7 @@ function addFiles(files) {
     enqueue(null, async () => {
       const bmp = await createImageBitmap(f, {imageOrientation: "from-image"});
       const it = queue.find(i => i.status === "reading card…"); if (it) { it.thumb = thumbOf(bmp, bmp.width, bmp.height); renderQueue(); }
-      return ocrCard(bmp, bmp.width, bmp.height);
+      return identifyPhoto(toCanvas(bmp, bmp.width, bmp.height, 2400));
     });
   }
 }
@@ -656,12 +841,13 @@ let page = null;          // {cols, rows, cells:[{thumb, canvas, state, list, pi
 function updateLayoutUI() {
   const {cols, rows, page: isPage} = layout(), n = cols * rows;
   $("snapLbl").textContent = isPage ? `Scan page (${n})` : "Scan card";
+  live.prev = null; live.steady = 0;
   $("autoAddLbl").hidden = isPage;
   $("camHint").textContent = isPage
-    ? `Fit the binder page into the yellow grid, one card per box, then tap Scan page. Tip: “Phone camera” gives sharper photos.`
-    : "Fill the yellow box with one card, then tap the box or Scan. Name above the top line, card number below the bottom line.";
+    ? `Point at a binder page. Cards turn green as they're found, and it scans by itself once you hold steady.`
+    : "Show one card at a time. It scans by itself when you hold steady, then waits for the next card.";
   $("dropHint").textContent = isPage
-    ? `One binder page per photo (${n} cards). You'll line up the corners, then check each card and its quantity.`
+    ? `One binder page per photo (${n} cards). The cards are found automatically, then you check each one and its quantity.`
     : "One card per photo, filling most of the frame, upright. Hundreds at once is fine.";
   const g = $("guide"); g.classList.toggle("page", isPage);
   g.innerHTML = "";
@@ -720,7 +906,7 @@ function snapPage() {
   const v = $("video"), r = guideRect().video;
   const cv = toCanvas(v, v.videoWidth, v.videoHeight, 4000), k = cv.width / v.videoWidth;
   $("camWrap").animate([{opacity: .3}, {opacity: 1}], 200);
-  openEditor(cv, [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => [x * k, y * k]));
+  pageFromImage(cv, [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => [x * k, y * k]));
 }
 
 async function nextPageFile() {
@@ -728,8 +914,22 @@ async function nextPageFile() {
   const bmp = await createImageBitmap(f, {imageOrientation: "from-image"});
   const cv = toCanvas(bmp, bmp.width, bmp.height, 4200); bmp.close && bmp.close();
   const m = .04, W = cv.width, H = cv.height;
-  openEditor(cv, [[W * m, H * m], [W * (1 - m), H * m], [W * (1 - m), H * (1 - m)], [W * m, H * (1 - m)]]);
+  pageFromImage(cv, [[W * m, H * m], [W * (1 - m), H * m], [W * (1 - m), H * (1 - m)], [W * m, H * (1 - m)]]);
 }
+
+// Find the cards in a page photo; go straight to the review if enough were found, else ask for the corners.
+async function pageFromImage(cv, fallbackQuad, grid) {
+  const {cols, rows} = layout(), n = cols * rows;
+  if (!grid) {
+    try { grid = fitGrid(await detectCards(cv, cv.width, cv.height, 1000), cols, rows, cv.width, cv.height); } catch (e) { console.warn(e); grid = null; }
+  }
+  if (!grid || grid.found < Math.max(2, Math.ceil(n * .34))) return openEditor(cv, fallbackQuad);
+  const sp = cv.getContext("2d", {willReadFrequently: true}).getImageData(0, 0, cv.width, cv.height).data;
+  const cells = grid.cells.map(q => warpQuadData(sp, cv.width, cv.height, q, 630, 880, PAD));
+  startPage(cells, cols, rows, {source: cv, grid});
+}
+// the outer corners of a detected grid, for the manual editor
+function gridOuter(grid, cols, rows) { const c = grid.cells; return [c[0][0], c[cols - 1][1], c[cols * rows - 1][2], c[cols * (rows - 1)][3]]; }
 
 // ----- corner editor -----
 function openEditor(canvas, quad) {
@@ -779,20 +979,22 @@ $("peGo").onclick = () => {
   $("peGo").disabled = true; $("peGo").textContent = "Cutting…";
   setTimeout(() => {   // let the button repaint before the heavy work
     const cells = warpCells(edit.canvas, edit.quad, cols, rows);
+    const src = edit.canvas;
     $("pageEdit").hidden = true; $("peGo").disabled = false; edit = null;
-    startPage(cells, cols, rows);
+    startPage(cells, cols, rows, {source: src});
   }, 30);
 };
 
 // ----- page review -----
-function startPage(canvases, cols, rows) {
-  page = {cols, rows, cells: canvases.map(cv => ({canvas: cv, thumb: thumbOf(cv, cv.width, cv.height), state: "reading", list: [], pick: null, printing: null, qty: 0}))};
+function startPage(canvases, cols, rows, extra = {}) {
+  page = {cols, rows, ...extra, cells: canvases.map(cv => ({canvas: cv, thumb: thumbOf(cv, cv.width, cv.height), state: "reading", list: [], pick: null, printing: null, qty: 0}))};
+  $("prAdjust").hidden = !page.source;
   $("prGrid").style.setProperty("--cols", cols);
   $("pageReview").hidden = false; renderPage();
   const pg = page, t0 = performance.now();
   Promise.all(pg.cells.map(async cell => {
     try {
-      const r = await ocrCard(cell.canvas, cell.canvas.width, cell.canvas.height, PAD / (1 + 2 * PAD));
+      const r = await identify(cell.canvas, cell.canvas.width, cell.canvas.height, PAD / (1 + 2 * PAD));
       cell.list = r.list;
       if (r.list.length) { setPick(cell, r.list[0].c); cell.state = r.confident ? "sure" : "unsure"; }
       else cell.state = "empty";
@@ -838,6 +1040,12 @@ $("prGrid").addEventListener("change", e => {
 });
 function closePage() { page = null; $("pageReview").hidden = true; $("altSheet").hidden = true; if (pageFiles.length) nextPageFile(); }
 $("prCancel").onclick = () => { if (confirm("Throw away this page's results?")) closePage(); };
+$("prAdjust").onclick = () => {   // re-do this page with hand-placed corners
+  const src = page.source, {cols, rows} = page, g = page.grid;
+  const W = src.width, H = src.height, m = .04;
+  page = null; $("pageReview").hidden = true;
+  openEditor(src, g ? gridOuter(g, cols, rows) : [[W * m, H * m], [W * (1 - m), H * m], [W * (1 - m), H * (1 - m)], [W * m, H * (1 - m)]]);
+};
 $("prAdd").onclick = () => {
   let n = 0;
   for (const cell of page.cells) if (cell.pick && cell.qty > 0) { addCard(cell.pick, cell.printing, cell.qty, true); n += cell.qty; }
@@ -870,7 +1078,7 @@ $("altClose").onclick = () => $("altSheet").hidden = true;
 $("btnShot").onclick = () => $("shot").click();
 $("shot").onchange = e => { const f = [...e.target.files]; e.target.value = ""; if (!f.length) return;
   if (layout().page) addFiles(f);
-  else for (const file of f) enqueue(null, async () => { const b = await createImageBitmap(file, {imageOrientation: "from-image"}); const it = queue.find(i => i.status === "reading card…"); if (it) { it.thumb = thumbOf(b, b.width, b.height); renderQueue(); } return ocrCard(b, b.width, b.height); });
+  else for (const file of f) enqueue(null, async () => { const b = await createImageBitmap(file, {imageOrientation: "from-image"}); const it = queue.find(i => i.status === "reading card…"); if (it) { it.thumb = thumbOf(b, b.width, b.height); renderQueue(); } return identifyPhoto(toCanvas(b, b.width, b.height, 2400)); });
 };
 updateLayoutUI();
 

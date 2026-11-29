@@ -1,3 +1,7 @@
 data/
 _site/
 __pycache__/
+.venv/
+model/mobilenetv2-12.onnx
+cache/
+tools/__pycache__/

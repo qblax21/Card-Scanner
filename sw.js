@@ -1,9 +1,9 @@
 // Offline support: the app shell is cached on install; the card list is network-first
 // (so daily updates show up) and falls back to the cache; OCR files and card images
 // are cached the first time they are used.
-const VERSION = "v3";
+const VERSION = "v4";
 const P = "cardscanner-";  // the github.io origin is shared with other apps, so cache names are prefixed
-const SHELL = ["./", "index.html", "manifest.json", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
+const SHELL = ["./", "index.html", "vision.js", "manifest.json", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(P + "shell-" + VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -28,6 +28,19 @@ async function networkFirst(req, cacheName) {
     throw new Error("offline and not cached");
   }
 }
+// Big files are requested as name?v=<content hash>: keep them until the hash changes, then drop the old copy.
+async function versioned(req, cacheName) {
+  const cache = await caches.open(cacheName);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res.ok) {
+    await cache.put(req, res.clone());
+    const path = new URL(req.url).pathname;
+    for (const k of await cache.keys()) { const u = new URL(k.url); if (u.pathname === path && u.search !== new URL(req.url).search) cache.delete(k); }
+  }
+  return res;
+}
 async function cacheFirst(req, cacheName) {
   const cache = await caches.open(cacheName);
   const hit = await cache.match(req);
@@ -42,7 +55,8 @@ self.addEventListener("fetch", e => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin === location.origin) {
-    if (url.pathname.endsWith("/data/cards.json")) return e.respondWith(networkFirst(req, P + "data"));
+    if (url.searchParams.has("v")) return e.respondWith(versioned(req, P + "data"));
+    if (url.pathname.includes("/data/")) return e.respondWith(networkFirst(req, P + "data"));
     return e.respondWith(networkFirst(req, P + "shell-" + VERSION));
   }
   // Tesseract (jsdelivr / tessdata) and TCGplayer card images

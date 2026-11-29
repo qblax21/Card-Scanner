@@ -13,18 +13,24 @@ It then opens full-screen like a normal app. After the first load it also works 
 ## Use it
 ### Binder pages (fastest)
 1. Pick **a binder page of 9 (3×3)** (or 12 / 4) at the top.
-2. Fit the page into the yellow grid and tap **Scan page**. For the sharpest photo, tap **Phone camera** instead. That uses your phone's own camera app.
-3. Drag the 4 yellow corners onto the outer corners of the cards, then tap **Scan 9 cards**.
-4. Check the page: green = sure, yellow = double-check, grey = no match. Tap any picture to pick a different card or search, set the printing and **how many you have**, then tap **Add cards**.
+2. Point the camera at the page. Cards get a **green outline** as they're found. **Dashed yellow** means a pocket it worked out from the grid.
+3. Hold steady for about half a second and it **scans by itself** (or tap **Scan page**).
+4. Check the page: green = sure, yellow = double-check, grey = no match. Tap any picture to pick a different card or search, set the printing and **how many you have**, then tap **Add cards**. **Adjust** lets you place the page corners by hand if the grid was off.
 
-You can also choose several page photos at once in **Photos (bulk)**. You line up each page in turn.
+**Photos (bulk)** works the same way with page photos from your gallery. The cards are found automatically.
 
 ### One card at a time
-- **Camera:** hold one card inside the yellow box (name above the top line, number below the bottom line) and tap the box or **Scan card**.
-- **Photos (bulk):** pick lots of card photos at once (one card per photo, upright, filling most of the frame).
-- Confident matches are added automatically. Otherwise tap the right card, or tap a printing chip (Norm / Rev / Holo) to add it as that printing.
-- If a card can't be read, type it in the search box, e.g. `charizard 4/102` or `umbreon vmax evolving`.
+- Pick **one card at a time**, then just show cards to the camera one after another. Each card is scanned once when held steady, then it waits for the next one.
+- Confident matches are added automatically. Otherwise tap the right card, or a printing chip (Norm / Rev / Holo) to add it as that printing.
+- If a card can't be matched, type it in the search box, e.g. `charizard 4/102` or `umbreon vmax evolving`.
 - In **Collection**, change printing, condition and quantity. The list is saved on that phone, in that browser.
+
+### How cards are recognized
+1. **Picture search.** Every TCGplayer card image has a fingerprint (MobileNetV2 features, `build_index.py`). The photo's fingerprint is compared against all ~27,000.
+2. **Keypoint check.** When the top artworks are close, fine details are matched between the photo and each candidate image (ORB + RANSAC).
+3. **Number check.** When the same artwork exists in several sets (reprints), the text reader looks for each candidate's card number.
+
+On synthetic test pages (tilt, glare, blur, sleeve haze, JPEG, see `tools/`), 99.3% of cards were picked exactly right, and no card marked "sure" was wrong.
 
 ## Import into Collectr
 1. Tap **Export**. On a phone it opens the share menu: pick your email app.
@@ -32,7 +38,7 @@ You can also choose several page photos at once in **Photos (bulk)**. You line u
 3. Collectr says it takes about 2–3 business days, and they email you when it's done.
 
 ## How it updates
-A GitHub Action rebuilds the card list and prices from tcgcsv.com (a TCGplayer mirror) every day and redeploys the site. You can also run it by hand from the Actions tab.
+A GitHub Action rebuilds the card list and prices from tcgcsv.com (a TCGplayer mirror) every day, fingerprints any new cards, and redeploys the site. You can also run it by hand from the Actions tab. Big files are cached on the phone until they change.
 
 ## Run it on a PC instead
-Run `start.ps1`. It downloads the card list the first time (`py build_db.py`) and opens http://localhost:8765.
+Run `start.ps1`. It downloads the card list the first time (`py build_db.py`) and opens http://localhost:8765. For picture search locally, also run `build_index.py` (needs `pip install onnxruntime numpy pillow`; the first run takes about 25 minutes).
