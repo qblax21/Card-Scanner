@@ -1215,7 +1215,9 @@ function stackHtml(cell) {
   const ps = cell.pick.pr.map(p => p[0]);
   // simple mode: one quantity for the pocket (unless this pocket already holds several finishes)
   if (!stackMode() && Object.keys(cell.counts).length <= 1)
-    return `<div class="cnt"><button data-dp="${esc(cell.printing)}" data-d="-1">−</button><span class="pl">Qty <b>${cell.counts[cell.printing] || 0}</b></span><button data-dp="${esc(cell.printing)}" data-d="1">+</button></div>`;
+    return `<div class="cnt"><button data-dp="${esc(cell.printing)}" data-d="-1">−</button><span class="pl">Qty <b>${cell.counts[cell.printing] || 0}</b></span><button data-dp="${esc(cell.printing)}" data-d="1">+</button></div>`
+      // a card that comes in several finishes: allow one of each (e.g. Normal + Reverse + Holo) -> rows appear
+      + (ps.length > 1 ? `<div class="adds"><button data-addp="${esc(ps.find(p => p !== cell.printing))}" title="You also have this card in another finish">+ other finish</button></div>` : "");
   const rows = Object.keys(cell.counts).sort((a, b) => (b === cell.printing) - (a === cell.printing) || ps.indexOf(a) - ps.indexOf(b));
   if (!rows.length) rows.push(cell.printing);
   const html = rows.map(p => `<div class="cnt"><button data-dp="${esc(p)}" data-d="-1">−</button><span class="pl ${printClass(p)}">${esc(shortPrint(p))} <b>${cell.counts[p] || 0}</b></span><button data-dp="${esc(p)}" data-d="1">+</button></div>`).join("");

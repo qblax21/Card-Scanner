@@ -26,7 +26,7 @@ It then opens full-screen like a normal app. After the first load it also works 
 - In **Collection**, change printing, condition and quantity. The list is saved on that phone, in that browser.
 
 ### Copies behind the front card (optional)
-By default each pocket is simple: a finish (tap to switch) and one quantity. If you keep duplicates behind the front card, tick **Copies behind the front card** at the top of the check-the-page screen (remembered on that phone). Each pocket then becomes a small stack:
+By default each pocket is simple: a finish (tap to switch) and one quantity. If you have the same card in more than one finish (48 cards, mostly EX-era, come in Normal, Reverse and Holo), tap **+ other finish**: each finish gets its own row. If you keep duplicates behind the front card, tick **Copies behind the front card** at the top of the check-the-page screen (remembered on that phone). Each pocket then becomes a small stack:
 - **Front: Rev ⇄** is the card you see. Tap it to switch its finish.
 - Each finish in the pocket has its own counter, e.g. `− Rev 1 +` and `− Norm 3 +`.
 - **+Norm / +Rev / +Holo** adds a copy behind the front card (a new counter appears). Tap + again for more.
