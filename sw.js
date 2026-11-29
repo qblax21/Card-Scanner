@@ -1,15 +1,18 @@
 // Offline support: the app shell is cached on install; the card list is network-first
 // (so daily updates show up) and falls back to the cache; OCR files and card images
 // are cached the first time they are used.
-const VERSION = "v2";
+const VERSION = "v3";
+const P = "cardscanner-";  // the github.io origin is shared with other apps, so cache names are prefixed
 const SHELL = ["./", "index.html", "manifest.json", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open("shell-" + VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(P + "shell-" + VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(
-    keys.filter(k => k.startsWith("shell-") && k !== "shell-" + VERSION).map(k => caches.delete(k))
+    keys.filter(k => (k.startsWith(P + "shell-") && k !== P + "shell-" + VERSION) ||
+      ["shell-v1", "shell-v2", "ocr", "data", "images"].includes(k))   // unprefixed names used by the first two versions
+      .map(k => caches.delete(k))
   )).then(() => self.clients.claim()));
 });
 
@@ -39,11 +42,11 @@ self.addEventListener("fetch", e => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin === location.origin) {
-    if (url.pathname.endsWith("/data/cards.json")) return e.respondWith(networkFirst(req, "data"));
-    return e.respondWith(networkFirst(req, "shell-" + VERSION));
+    if (url.pathname.endsWith("/data/cards.json")) return e.respondWith(networkFirst(req, P + "data"));
+    return e.respondWith(networkFirst(req, P + "shell-" + VERSION));
   }
   // Tesseract (jsdelivr / tessdata) and TCGplayer card images
   if (/jsdelivr\.net|tessdata|tcgplayer-cdn/.test(url.host + url.pathname)) {
-    return e.respondWith(cacheFirst(req, url.host.includes("tcgplayer") ? "images" : "ocr"));
+    return e.respondWith(cacheFirst(req, P + (url.host.includes("tcgplayer") ? "images" : "ocr")));
   }
 });

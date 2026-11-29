@@ -239,9 +239,10 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":
 const money = v => v == null ? "—" : "$" + v.toFixed(2);
 
 // ---------- storage ----------
+// all of qblax21.github.io shares one storage area, so every key is prefixed with the app name
 const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+  get(k, d) { try { const v = localStorage.getItem("cardscanner:" + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("cardscanner:" + k, JSON.stringify(v)); } catch {} }
 };
 let collection = store.get("collection", []);   // {id, printing, cond, lang, qty, added}
 let lastExport = store.get("lastExport", 0);
