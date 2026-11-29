@@ -11,6 +11,15 @@ Scan Pokémon cards with your phone camera (or a batch of photos), then export a
 It then opens full-screen like a normal app. After the first load it also works offline.
 
 ## Use it
+### Binder pages (fastest)
+1. Pick **a binder page of 9 (3×3)** (or 12 / 4) at the top.
+2. Fit the page into the yellow grid and tap **Scan page**. For the sharpest photo, tap **Phone camera** instead. That uses your phone's own camera app.
+3. Drag the 4 yellow corners onto the outer corners of the cards, then tap **Scan 9 cards**.
+4. Check the page: green = sure, yellow = double-check, grey = no match. Tap any picture to pick a different card or search, set the printing and **how many you have**, then tap **Add cards**.
+
+You can also choose several page photos at once in **Photos (bulk)**. You line up each page in turn.
+
+### One card at a time
 - **Camera:** hold one card inside the yellow box (name above the top line, number below the bottom line) and tap the box or **Scan card**.
 - **Photos (bulk):** pick lots of card photos at once (one card per photo, upright, filling most of the frame).
 - Confident matches are added automatically. Otherwise tap the right card, or tap a printing chip (Norm / Rev / Holo) to add it as that printing.

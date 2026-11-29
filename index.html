@@ -99,6 +99,37 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
   #bottomNav button.on{background:var(--accent2);border-color:var(--accent2)}
   .toast{bottom:calc(86px + env(safe-area-inset-bottom))}
 }
+/* ---- binder pages ---- */
+.modeRow{margin-bottom:10px}
+#guide.page::before,#guide.page::after{display:none}
+#guide .gl{position:absolute;background:#ffcb05;box-shadow:0 0 0 1px rgba(0,0,0,.55)}
+#guide.page{border-style:solid}
+.overlay{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column}
+.ovHead{padding:calc(10px + env(safe-area-inset-top)) 14px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
+.ovHead b{font-size:16px}
+.ovBody{flex:1;overflow:auto;padding:12px}
+.ovFoot{padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--panel);display:flex;gap:8px;align-items:center}
+.ovFoot .grow{flex:1}
+.ovFoot button{padding:12px 16px;font-size:15px}
+#stage{position:relative;margin:0 auto;touch-action:none;user-select:none;-webkit-user-select:none}
+#stage canvas{width:100%;display:block;border-radius:6px}
+#stage svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.handle{position:absolute;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;border:3px solid var(--accent);background:rgba(255,203,5,.25);touch-action:none;cursor:grab}
+#prGrid{display:grid;gap:8px;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));max-width:820px;margin:0 auto}
+.pt{background:var(--panel);border:2px solid var(--line);border-radius:10px;padding:6px;font-size:12px;min-width:0}
+.pt.sure{border-color:var(--good)} .pt.unsure{border-color:var(--accent)} .pt.empty{opacity:.55}
+.ptimg{position:relative;cursor:pointer}
+.ptimg img.m{width:100%;aspect-ratio:63/88;object-fit:cover;border-radius:6px;background:#000;display:block}
+.ptimg img.s{position:absolute;right:3px;bottom:3px;width:36%;border:2px solid #fff;border-radius:4px;box-shadow:0 1px 4px #000}
+.ptimg .busy{position:absolute;inset:0;display:grid;place-items:center;background:#000a;border-radius:6px;color:var(--text);font-size:12px;text-align:center}
+.pt .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+.pt .st{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt select{width:100%;font-size:11px;padding:3px;margin-top:3px}
+.pt .qty{display:flex;justify-content:space-between;align-items:center;margin-top:4px;gap:2px}
+.pt .qty button{padding:5px 0;width:34%;font-size:15px} .pt .qty b{font-size:15px}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:78vh;z-index:30;background:var(--panel);border-top:1px solid var(--line);border-radius:14px 14px 0 0;padding:12px 12px calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px;box-shadow:0 -10px 30px #000a}
+.sheet .cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));overflow-y:auto;overflow-x:hidden}
+.sheet .cand{width:auto}
 </style>
 </head>
 <body>
@@ -120,18 +151,29 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
         <button id="tabPhotos">🖼️ Photos (bulk)</button>
         <button id="btnHelp2" class="long2" style="margin-left:auto">?</button>
       </div>
+      <div class="row modeRow">
+        <span class="hint">Scan</span>
+        <select id="layout">
+          <option value="3x3">a binder page of 9 (3×3)</option>
+          <option value="3x4">a binder page of 12 (3×4)</option>
+          <option value="2x2">a binder page of 4 (2×2)</option>
+          <option value="1x1">one card at a time</option>
+        </select>
+      </div>
       <div id="paneCam">
         <div id="camWrap"><video id="video" autoplay playsinline muted></video><div id="guide"></div>
-          <div id="camMsg"><div><button class="blue" id="btnCamStart">Start camera</button><p class="hint">Fill the yellow box with one card, then tap the box or Scan. Name above the top line, card number below the bottom line.</p></div></div>
+          <div id="camMsg"><div><button class="blue" id="btnCamStart">Start camera</button><p class="hint" id="camHint"></p></div></div>
         </div>
         <div class="row" style="margin-top:8px">
-          <button class="primary" id="btnSnap" disabled>Scan card <kbd>Space</kbd></button>
+          <button class="primary" id="btnSnap" disabled><span id="snapLbl">Scan card</span> <kbd>Space</kbd></button>
+          <button id="btnShot">📸 Phone camera (sharper)</button>
           <select id="camSel" title="Camera"></select>
-          <label class="hint"><input type="checkbox" id="autoAdd" checked> auto-add confident matches</label>
+          <label class="hint" id="autoAddLbl"><input type="checkbox" id="autoAdd" checked> auto-add confident matches</label>
+          <input type="file" id="shot" accept="image/*" capture="environment" hidden>
         </div>
       </div>
       <div id="panePhotos" hidden>
-        <div id="drop">Drop card photos here, or tap to pick them<br><span class="hint">One card per photo, filling most of the frame, upright. Hundreds at once is fine.</span></div>
+        <div id="drop">Drop photos here, or tap to pick them<br><span class="hint" id="dropHint"></span></div>
         <input type="file" id="files" accept="image/*" multiple hidden>
       </div>
     </div>
@@ -170,6 +212,22 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
   <label class="hint"><input type="checkbox" id="onlyNew"> Export only cards added since the last export</label>
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="btnHelpClose">Close</button></div>
 </dialog>
+<div id="pageEdit" class="overlay" hidden>
+  <div class="ovHead"><b>Line up the page</b><div class="hint">Drag the 4 yellow circles onto the outer corners of the cards so each card sits in its own box.</div></div>
+  <div class="ovBody"><div id="stage"></div></div>
+  <div class="ovFoot"><button id="peCancel">Cancel</button><span class="grow hint" id="peLeft"></span><button class="primary" id="peGo">Scan cards</button></div>
+</div>
+<div id="pageReview" class="overlay" hidden>
+  <div class="ovHead"><b>Check the page</b><div class="hint" id="prStatus"></div></div>
+  <div class="ovBody"><div id="prGrid"></div></div>
+  <div class="ovFoot"><button id="prCancel">Discard</button><span class="grow hint" id="prTotal"></span><button class="primary" id="prAdd">Add cards</button></div>
+</div>
+<div id="altSheet" class="sheet" hidden>
+  <div class="row" style="justify-content:space-between"><b>Pick the right card</b><button id="altClose">Done</button></div>
+  <div class="row"><img id="altShot" style="height:90px;border-radius:4px"><input id="altSearch" style="flex:1" placeholder="Search name and/or number"></div>
+  <div class="row"><button id="altEmpty">No card here / skip</button></div>
+  <div class="cands" id="altList"></div>
+</div>
 <div class="toast" id="toast"></div>
 <canvas id="cv" hidden></canvas>
 
@@ -246,11 +304,11 @@ function findNumbers(text) {
   return {nums: [...new Set(out)], totals: [...totals]};
 }
 // Prefer the main-set printing over promo / reprint / variant copies with the same number
-const variantPenalty = c => (/\(|\s-\s\d{4}/.test(c.n.replace(/\s*-\s*[A-Z]*\d+\/\S+$/, "")) ? .08 : 0) +
-  (/Miscellaneous|Prize Pack|World Championship|Promo|Trainer Kit|Deck/i.test(c.set.name) ? .1 : 0);
+const variantPenalty = c => (/\(|\s-\s\d{4}/.test(c.n.replace(/\s*-\s*[A-Z]*\d+\/\S+$/, "")) ? .15 : 0) +
+  (/Miscellaneous|Prize Pack|World Championship|Trainer Kit|Deck Exclusives|League|Battle Academy|Jumbo/i.test(c.set.name) ? .35 : /Promo|Deck/i.test(c.set.name) ? .1 : 0);
 
 function rank(text, topText = "") {
-  const prep = s => s.split(/\n/).map(l => norm(l).replace(/ /g, "").replace(/(evolvesfrom|evolvefrom|putthiscardon|weakness|resistance|retreat).*/, "")).filter(l => l.length >= 3);
+  const prep = s => s.split(/\n/).map(l => norm(l).replace(/ /g, "").replace(/(evolves|evolve|volves|from|putthiscardon|weakness|resistance|retreat).*/, "").replace(/.*(nintendo|creatures|gamefreak|illus).*/, "")).filter(l => l.length >= 3);
   const lines = prep(text), topLines = new Set(prep(topText));
   const {nums, totals} = findNumbers(text);
   const cache = new Map();
@@ -279,7 +337,7 @@ function rank(text, topText = "") {
   const list = [...scored.values()].sort((a, b) => b.s - a.s || b.c.id - a.c.id);
   const top = list[0], second = list[1];
   const confident = !!top && top.why === "number + name" && top.s > 2.2 && (!second || top.s - second.s >= .07);
-  return {nums: nums.concat(totals.filter(t => !nums.some(n => n.endsWith("/" + t))).map(t => "?/" + t)), list: list.slice(0, 40), confident};
+  return {nums: nums.concat(totals.filter(t => !nums.some(n => n.endsWith("/" + t))).map(t => "?/" + t)), list: list.slice(0, 40), all: list.slice(0, 90), confident};
 }
 
 function manualSearch(q) {
@@ -298,11 +356,22 @@ function manualSearch(q) {
 }
 
 // ---------- OCR ----------
-let worker = null;
-async function getWorker() {
-  if (!worker) { worker = await Tesseract.createWorker("eng"); await worker.setParameters({tessedit_pageseg_mode: "11"}); }
-  return worker;
+// A pool of OCR workers so the cards of a page are read in parallel
+let sched = null;
+function getSched() {
+  if (!sched) {
+    const cores = navigator.hardwareConcurrency || 2;
+    const n = matchMedia("(pointer:coarse)").matches ? 2 : Math.min(4, Math.max(1, Math.floor(cores / 2)));
+    sched = Tesseract.createScheduler();
+    sched.ready = Promise.all(Array.from({length: n}, async () => {
+      const w = await Tesseract.createWorker("eng");
+      await w.setParameters({tessedit_pageseg_mode: "11"});
+      sched.addWorker(w);
+    }));
+  }
+  return sched;
 }
+async function recognize(img) { const s = getSched(); await s.ready; return s.addJob("recognize", img); }
 // crop a region of src (fractions), upscale, grayscale + contrast stretch
 function crop(src, sw, sh, fx, fy, fw, fh, scale) {
   const cv = document.createElement("canvas");
@@ -317,17 +386,73 @@ function crop(src, sw, sh, fx, fy, fw, fh, scale) {
   for (let i = 0; i < p.length; i += 4) { const v = (p[i] - lo) * k; p[i] = p[i + 1] = p[i + 2] = v; }
   g.putImageData(d, 0, 0); return cv;
 }
-async function ocrCard(src, sw, sh) {
-  const w = await getWorker();
+// ---------- picture check: compare the photo with TCGplayer's image of each candidate ----------
+// Uses the artwork area, shrunk to a tiny colour thumbnail and normalised, so lighting matters less.
+const ART = {x: .07, y: .09, w: .86, h: .44};
+let sigCv = null;
+function signature(src, x, y, w, h) {
+  const SW = 20, SH = 14;
+  if (!sigCv) { sigCv = document.createElement("canvas"); sigCv.width = SW; sigCv.height = SH; }
+  // shrink in two steps for a cleaner average
+  const mid = document.createElement("canvas"); mid.width = 80; mid.height = 56;
+  const mg = mid.getContext("2d"); mg.imageSmoothingQuality = "high";
+  mg.drawImage(src, x + w * ART.x, y + h * ART.y, w * ART.w, h * ART.h, 0, 0, 80, 56);
+  const g = sigCv.getContext("2d", {willReadFrequently: true}); g.imageSmoothingQuality = "high";
+  g.drawImage(mid, 0, 0, SW, SH);
+  const px = g.getImageData(0, 0, SW, SH).data, v = new Float32Array(SW * SH * 3);
+  for (let i = 0, j = 0; i < px.length; i += 4) { v[j++] = px[i]; v[j++] = px[i + 1]; v[j++] = px[i + 2]; }
+  let m = 0; for (const a of v) m += a; m /= v.length;
+  let sd = 0; for (let i = 0; i < v.length; i++) { v[i] -= m; sd += v[i] * v[i]; }
+  sd = Math.sqrt(sd) || 1; for (let i = 0; i < v.length; i++) v[i] /= sd;
+  return v;
+}
+const sigCache = new Map();
+function cardSig(id) {
+  if (!sigCache.has(id)) sigCache.set(id, new Promise((ok, bad) => {
+    const im = new Image(); im.crossOrigin = "anonymous";
+    im.onload = () => { try { ok(signature(im, 0, 0, im.naturalWidth, im.naturalHeight)); } catch (e) { bad(e); } };
+    im.onerror = bad; im.src = IMG(id) + "?cors=1";  // own URL so it never reuses a non-CORS cached copy of the thumbnail
+  }));
+  return sigCache.get(id);
+}
+const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+
+async function pictureCheck(r, photoSig) {
+  const cands = r.all || r.list; if (!cands.length) return r;
+  await Promise.all(cands.map(async x => {
+    try { x.vis = dot(await cardSig(x.c.id), photoSig); } catch { x.vis = null; }
+  }));
+  // an image that failed to load: borrow the score of a same-name, same-number reprint (same artwork), else stay neutral
+  for (const x of cands) if (x.vis == null) {
+    const twin = cands.find(y => y.vis != null && y.c.bn === x.c.bn && y.c.nn === x.c.nn);
+    x.vis = twin ? twin.vis : null;
+  }
+  const seen = cands.filter(x => x.vis != null).map(x => x.vis);
+  const neutral = seen.length ? seen.reduce((a, b) => a + b, 0) / seen.length : 0;
+  for (const x of cands) x.s += 1.4 * Math.max(0, x.vis ?? neutral);
+  cands.sort((a, b) => b.s - a.s || b.c.id - a.c.id);
+  const top = cands[0], second = cands[1];
+  const confident = r.confident || (top.vis != null && top.vis >= .72 && (!second || top.s - second.s >= .07));
+  return {...r, list: cands.slice(0, 40), all: null, confident};
+}
+
+async function ocrCard(src, sw, sh, inset = 0) {
   const target = 1400 / sh;  // normalise so the card is ~1400px tall
-  const top = await w.recognize(crop(src, sw, sh, 0, 0, 1, .16, target * 1.2));
-  const bot = await w.recognize(crop(src, sw, sh, 0, .85, 1, .15, target * 1.8));
+  // the name strip is read at two sizes: Tesseract misses some big title fonts at one size but not the other
+  const [top1, top2, bot] = await Promise.all([
+    recognize(crop(src, sw, sh, 0, 0, 1, .22, target * 1.2)),
+    recognize(crop(src, sw, sh, 0, 0, 1, .22, target * .75)),
+    recognize(crop(src, sw, sh, 0, .8, 1, .2, target * 1.8))]);
+  const top = {data: {text: top1.data.text + "\n" + top2.data.text}};
   let text = top.data.text + "\n" + bot.data.text;
   let r = rank(text, top.data.text);
   if (!r.confident) {  // card may not fill the frame: try the whole image
-    const full = await w.recognize(crop(src, sw, sh, 0, 0, 1, 1, Math.min(1.5, 1800 / sh)));
+    const full = await recognize(crop(src, sw, sh, 0, 0, 1, 1, Math.min(1.5, 1800 / sh)));
     text += "\n" + full.data.text; r = rank(text, top.data.text);
   }
+  // card bounds inside the image (page cells include a little margin around the card)
+  const ix = sw * inset, iy = sh * inset;
+  r = await pictureCheck(r, signature(src, ix, iy, sw - 2 * ix, sh - 2 * iy));
   return {text, ...r};
 }
 
@@ -384,11 +509,12 @@ function defaultPrinting(c) {
   const ps = c.pr.map(p => p[0]);
   return ps.includes("Normal") ? "Normal" : ps.includes("Holofoil") ? "Holofoil" : ps[0] || "Normal";
 }
-function addCard(c, printing) {
+function addCard(c, printing, qty = 1, quiet = false) {
   printing = printing || defaultPrinting(c);
   const cond = $("defCond").value, lang = $("defLang").value;
   const ex = collection.find(x => x.id === c.id && x.printing === printing && x.cond === cond && x.lang === lang && x.added > lastExport);
-  if (ex) ex.qty++; else collection.unshift({id: c.id, printing, cond, lang, qty: 1, added: Date.now()});
+  if (ex) ex.qty += qty; else collection.unshift({id: c.id, printing, cond, lang, qty, added: Date.now()});
+  if (quiet) return;
   save(); toast(`Added ${baseName(c.n)} (${c.num}, ${printing})`);
   try { navigator.vibrate && navigator.vibrate(30); } catch {}
 }
@@ -462,7 +588,7 @@ $("btnHelpClose").onclick = () => $("help").close();
 let stream = null;
 async function startCam(deviceId) {
   if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = await navigator.mediaDevices.getUserMedia({video: deviceId ? {deviceId: {exact: deviceId}, width: {ideal: 1920}, height: {ideal: 1080}} : {width: {ideal: 1920}, height: {ideal: 1080}, facingMode: "environment"}});
+  stream = await navigator.mediaDevices.getUserMedia({video: deviceId ? {deviceId: {exact: deviceId}, width: {ideal: 3840}, height: {ideal: 2160}} : {width: {ideal: 3840}, height: {ideal: 2160}, facingMode: "environment"}});
   $("video").srcObject = stream; $("camMsg").hidden = true; $("btnSnap").disabled = false;
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
   const cur = stream.getVideoTracks()[0].getSettings().deviceId;
@@ -471,13 +597,15 @@ async function startCam(deviceId) {
 $("btnCamStart").onclick = () => startCam().catch(e => $("camMsg").querySelector("p").textContent = "Camera error: " + e.message);
 $("camSel").onchange = e => startCam(e.target.value);
 
-// guide box = card-shaped (63x88) rectangle, as big as fits in the video (88% tall / 92% wide)
+// guide box = one card (63x88) or a grid of them, as big as fits in the video
+function layout() { const [c, r] = $("layout").value.split("x").map(Number); return {cols: c, rows: r, page: c * r > 1}; }
 function guideRect() {
   const v = $("video"), box = $("camWrap").getBoundingClientRect();
   const vw = v.videoWidth || 3, vh = v.videoHeight || 4;
   const s = Math.min(box.width / vw, box.height / vh);
   const ox = (box.width - vw * s) / 2, oy = (box.height - vh * s) / 2;
-  const h = Math.min(vh * .88, vw * .92 * 88 / 63), w = h * 63 / 88;
+  const {cols, rows} = layout(), ratio = cols * 63 / (rows * 88);
+  const h = Math.min(vh * .9, vw * .94 / ratio), w = h * ratio;
   const video = {x: (vw - w) / 2, y: (vh - h) / 2, w, h};
   return {video, screen: {x: ox + video.x * s, y: oy + video.y * s, w: w * s, h: h * s}};
 }
@@ -485,7 +613,8 @@ function placeGuide() { const r = guideRect().screen, g = $("guide").style; g.le
 new ResizeObserver(placeGuide).observe($("camWrap")); $("video").addEventListener("loadedmetadata", placeGuide);
 
 function snap() {
-  if ($("btnSnap").disabled) return;
+  if ($("btnSnap").disabled || !$("pageEdit").hidden || !$("pageReview").hidden) return;
+  if (layout().page) return snapPage();
   const v = $("video"), r = guideRect().video;
   const cv = document.createElement("canvas"); cv.width = r.w; cv.height = r.h;
   cv.getContext("2d").drawImage(v, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
@@ -507,8 +636,9 @@ drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); };
 $("files").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
 function addFiles(files) {
+  files = [...files].filter(f => f.type.startsWith("image/"));
+  if (layout().page) { pageFiles.push(...files); if ($("pageEdit").hidden && $("pageReview").hidden) nextPageFile(); return; }
   for (const f of files) {
-    if (!f.type.startsWith("image/")) continue;
     enqueue(null, async () => {
       const bmp = await createImageBitmap(f, {imageOrientation: "from-image"});
       const it = queue.find(i => i.status === "reading card…"); if (it) { it.thumb = thumbOf(bmp, bmp.width, bmp.height); renderQueue(); }
@@ -516,6 +646,232 @@ function addFiles(files) {
     });
   }
 }
+
+// ---------- binder pages ----------
+let pageFiles = [];       // photos waiting to be lined up
+let edit = null;          // {canvas, quad:[[x,y]x4]}
+let page = null;          // {cols, rows, cells:[{thumb, canvas, state, list, pick, printing, qty}]}
+
+function updateLayoutUI() {
+  const {cols, rows, page: isPage} = layout(), n = cols * rows;
+  $("snapLbl").textContent = isPage ? `Scan page (${n})` : "Scan card";
+  $("autoAddLbl").hidden = isPage;
+  $("camHint").textContent = isPage
+    ? `Fit the binder page into the yellow grid, one card per box, then tap Scan page. Tip: “Phone camera” gives sharper photos.`
+    : "Fill the yellow box with one card, then tap the box or Scan. Name above the top line, card number below the bottom line.";
+  $("dropHint").textContent = isPage
+    ? `One binder page per photo (${n} cards). You'll line up the corners, then check each card and its quantity.`
+    : "One card per photo, filling most of the frame, upright. Hundreds at once is fine.";
+  const g = $("guide"); g.classList.toggle("page", isPage);
+  g.innerHTML = "";
+  for (let i = 1; i < cols; i++) g.insertAdjacentHTML("beforeend", `<div class="gl" style="left:${100 * i / cols}%;top:0;bottom:0;width:2px;margin-left:-1px"></div>`);
+  for (let i = 1; i < rows; i++) g.insertAdjacentHTML("beforeend", `<div class="gl" style="top:${100 * i / rows}%;left:0;right:0;height:2px;margin-top:-1px"></div>`);
+  placeGuide();
+}
+$("layout").value = store.get("layout", "3x3");
+$("layout").onchange = e => { store.set("layout", e.target.value); updateLayoutUI(); };
+
+// square (u,v in 0..1) -> quad (TL, TR, BR, BL) perspective map
+function quadMap(q) {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+  let a, b, c, d, e, f, g = 0, h = 0;
+  if (Math.abs(dx3) < 1e-9 && Math.abs(dy3) < 1e-9) { a = x1 - x0; b = x3 - x0; c = x0; d = y1 - y0; e = y3 - y0; f = y0; }
+  else {
+    const det = dx1 * dy2 - dx2 * dy1;
+    g = (dx3 * dy2 - dx2 * dy3) / det; h = (dx1 * dy3 - dx3 * dy1) / det;
+    a = x1 - x0 + g * x1; b = x3 - x0 + h * x3; c = x0; d = y1 - y0 + g * y1; e = y3 - y0 + h * y3; f = y0;
+  }
+  return (u, v) => { const z = g * u + h * v + 1; return [(a * u + b * v + c) / z, (d * u + e * v + f) / z]; };
+}
+
+// Cut the page into straightened card images
+const PAD = .035;
+function warpCells(src, quad, cols, rows, pad = PAD) {  // pad: grab a little past each pocket so edge text (card number) is never clipped
+  const W = src.width, H = src.height, sp = src.getContext("2d").getImageData(0, 0, W, H).data;
+  const map = quadMap(quad), cellH = 880, cellW = 630, cells = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const cv = document.createElement("canvas"); cv.width = cellW; cv.height = cellH;
+    const g = cv.getContext("2d"), out = g.createImageData(cellW, cellH), o = out.data;
+    for (let y = 0; y < cellH; y++) {
+      const v = (r - pad + (1 + 2 * pad) * (y + .5) / cellH) / rows;
+      for (let x = 0; x < cellW; x++) {
+        let [sx, sy] = map((c - pad + (1 + 2 * pad) * (x + .5) / cellW) / cols, v);
+        sx = Math.min(W - 1.001, Math.max(0, sx - .5)); sy = Math.min(H - 1.001, Math.max(0, sy - .5));
+        const ix = sx | 0, iy = sy | 0, fx = sx - ix, fy = sy - iy, i00 = (iy * W + ix) * 4, i10 = i00 + 4, i01 = i00 + W * 4, i11 = i01 + 4, k = (y * cellW + x) * 4;
+        for (let ch = 0; ch < 3; ch++)
+          o[k + ch] = (sp[i00 + ch] * (1 - fx) + sp[i10 + ch] * fx) * (1 - fy) + (sp[i01 + ch] * (1 - fx) + sp[i11 + ch] * fx) * fy;
+        o[k + 3] = 255;
+      }
+    }
+    g.putImageData(out, 0, 0); cells.push(cv);
+  }
+  return cells;
+}
+
+function toCanvas(img, w, h, maxSide = 3200) {
+  const k = Math.min(1, maxSide / Math.max(w, h));
+  const cv = document.createElement("canvas"); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+  cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height); return cv;
+}
+
+function snapPage() {
+  const v = $("video"), r = guideRect().video;
+  const cv = toCanvas(v, v.videoWidth, v.videoHeight, 4000), k = cv.width / v.videoWidth;
+  $("camWrap").animate([{opacity: .3}, {opacity: 1}], 200);
+  openEditor(cv, [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => [x * k, y * k]));
+}
+
+async function nextPageFile() {
+  const f = pageFiles.shift(); if (!f) return;
+  const bmp = await createImageBitmap(f, {imageOrientation: "from-image"});
+  const cv = toCanvas(bmp, bmp.width, bmp.height, 4200); bmp.close && bmp.close();
+  const m = .04, W = cv.width, H = cv.height;
+  openEditor(cv, [[W * m, H * m], [W * (1 - m), H * m], [W * (1 - m), H * (1 - m)], [W * m, H * (1 - m)]]);
+}
+
+// ----- corner editor -----
+function openEditor(canvas, quad) {
+  edit = {canvas, quad};
+  const st = $("stage"); st.innerHTML = "";
+  st.appendChild(canvas);
+  st.insertAdjacentHTML("beforeend", `<svg id="quadSvg"></svg>` + [0, 1, 2, 3].map(i => `<div class="handle" data-h="${i}"></div>`).join(""));
+  const {cols, rows} = layout();
+  $("peGo").textContent = `Scan ${cols * rows} cards`;
+  $("peLeft").textContent = pageFiles.length ? `${pageFiles.length} more page${pageFiles.length > 1 ? "s" : ""} after this` : "";
+  $("pageEdit").hidden = false;
+  requestAnimationFrame(sizeStage);
+}
+function sizeStage() {
+  if (!edit) return;
+  const body = $("pageEdit").querySelector(".ovBody"), st = $("stage");
+  const maxW = body.clientWidth - 24, maxH = body.clientHeight - 24;
+  const k = Math.min(maxW / edit.canvas.width, maxH / edit.canvas.height);
+  st.style.width = edit.canvas.width * k + "px"; drawQuad();
+}
+addEventListener("resize", sizeStage);
+function drawQuad() {
+  const st = $("stage"), k = st.clientWidth / edit.canvas.width, q = edit.quad, {cols, rows} = layout();
+  st.querySelectorAll(".handle").forEach((h, i) => { h.style.left = q[i][0] * k + "px"; h.style.top = q[i][1] * k + "px"; });
+  const map = quadMap(q), P = (u, v) => map(u, v).map(n => (n * k).toFixed(1)).join(",");
+  let lines = "";
+  for (let i = 1; i < cols; i++) lines += `<polyline points="${[0, .25, .5, .75, 1].map(v => P(i / cols, v)).join(" ")}"/>`;
+  for (let j = 1; j < rows; j++) lines += `<polyline points="${[0, .25, .5, .75, 1].map(u => P(u, j / rows)).join(" ")}"/>`;
+  $("quadSvg").innerHTML = `<polygon points="${[[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => P(u, v)).join(" ")}" fill="rgba(255,203,5,.08)" stroke="#ffcb05" stroke-width="3"/>
+    <g fill="none" stroke="#ffcb05" stroke-width="1.5" stroke-dasharray="6 4">${lines}</g>`;
+}
+let dragH = -1;
+$("stage").addEventListener("pointerdown", e => {
+  const h = e.target.closest(".handle"); if (!h) return;
+  dragH = +h.dataset.h; h.setPointerCapture(e.pointerId); e.preventDefault();
+});
+$("stage").addEventListener("pointermove", e => {
+  if (dragH < 0) return;
+  const st = $("stage"), rc = st.getBoundingClientRect(), k = edit.canvas.width / rc.width;
+  edit.quad[dragH] = [Math.max(0, Math.min(edit.canvas.width, (e.clientX - rc.left) * k)), Math.max(0, Math.min(edit.canvas.height, (e.clientY - rc.top) * k))];
+  drawQuad();
+});
+addEventListener("pointerup", () => dragH = -1);
+$("peCancel").onclick = () => { $("pageEdit").hidden = true; edit = null; pageFiles.length ? nextPageFile() : 0; };
+$("peGo").onclick = () => {
+  const {cols, rows} = layout();
+  $("peGo").disabled = true; $("peGo").textContent = "Cutting…";
+  setTimeout(() => {   // let the button repaint before the heavy work
+    const cells = warpCells(edit.canvas, edit.quad, cols, rows);
+    $("pageEdit").hidden = true; $("peGo").disabled = false; edit = null;
+    startPage(cells, cols, rows);
+  }, 30);
+};
+
+// ----- page review -----
+function startPage(canvases, cols, rows) {
+  page = {cols, rows, cells: canvases.map(cv => ({canvas: cv, thumb: thumbOf(cv, cv.width, cv.height), state: "reading", list: [], pick: null, printing: null, qty: 0}))};
+  $("prGrid").style.setProperty("--cols", cols);
+  $("pageReview").hidden = false; renderPage();
+  const pg = page, t0 = performance.now();
+  Promise.all(pg.cells.map(async cell => {
+    try {
+      const r = await ocrCard(cell.canvas, cell.canvas.width, cell.canvas.height, PAD / (1 + 2 * PAD));
+      cell.list = r.list;
+      if (r.list.length) { setPick(cell, r.list[0].c); cell.state = r.confident ? "sure" : "unsure"; }
+      else cell.state = "empty";
+    } catch (e) { console.error(e); cell.state = "empty"; }
+    cell.canvas = null;
+    if (page === pg) renderPage();
+  })).then(() => { if (page === pg) { pg.secs = ((performance.now() - t0) / 1000).toFixed(0); renderPage(); } });
+}
+function setPick(cell, c, printing) {
+  cell.pick = c; cell.printing = printing || defaultPrinting(c); if (!cell.qty) cell.qty = 1;
+}
+function renderPage() {
+  if (!page) return;
+  const reading = page.cells.filter(c => c.state === "reading").length;
+  const unsure = page.cells.filter(c => c.state === "unsure").length;
+  $("prStatus").textContent = reading ? `Reading cards… ${page.cells.length - reading}/${page.cells.length} done`
+    : `${unsure ? `${unsure} card${unsure > 1 ? "s" : ""} with a yellow border may be wrong: tap the picture to change it. ` : "All cards matched. "}Set how many of each you have.${page.secs ? ` (read in ${page.secs}s)` : ""}`;
+  $("prGrid").innerHTML = page.cells.map((cell, i) => {
+    const c = cell.pick, pr = c && c.pr.find(p => p[0] === cell.printing);
+    return `<div class="pt ${cell.state}" data-i="${i}">
+      <div class="ptimg" data-alt>${c ? `<img class="m" src="${IMG(c.id)}"><img class="s" src="${cell.thumb}">` : `<img class="m" src="${cell.thumb}">`}
+        ${cell.state === "reading" ? `<div class="busy">reading…</div>` : !c ? `<div class="busy">no match<br>tap to search</div>` : ""}</div>
+      <div class="nm">${c ? esc(baseName(c.n)) : "—"}</div>
+      <div class="st">${c ? `${esc(c.num)} · ${esc(c.set.code || c.set.name)}${pr && pr[1] != null ? " · $" + pr[1].toFixed(2) : ""}` : "&nbsp;"}</div>
+      ${c ? `<select data-f="printing">${c.pr.map(p => `<option ${p[0] === cell.printing ? "selected" : ""}>${esc(p[0])}</option>`).join("")}</select>` : `<select disabled><option>—</option></select>`}
+      <div class="qty"><button data-d="-1" ${c ? "" : "disabled"}>−</button><b>${cell.qty}</b><button data-d="1" ${c ? "" : "disabled"}>+</button></div>
+    </div>`;
+  }).join("");
+  const n = page.cells.reduce((a, c) => a + (c.pick ? c.qty : 0), 0);
+  const val = page.cells.reduce((a, c) => { const p = c.pick && c.pick.pr.find(p => p[0] === c.printing); return a + (p && p[1] ? p[1] * c.qty : 0); }, 0);
+  $("prTotal").textContent = `${n} card${n === 1 ? "" : "s"} · ${money(val)}`;
+  $("prAdd").textContent = reading ? "Reading…" : `Add ${n} card${n === 1 ? "" : "s"}`;
+  $("prAdd").disabled = !!reading || !n;
+}
+$("prGrid").addEventListener("click", e => {
+  const t = e.target.closest(".pt"); if (!t) return; const cell = page.cells[+t.dataset.i];
+  if (e.target.dataset.d) { cell.qty = Math.max(0, Math.min(99, cell.qty + +e.target.dataset.d)); return renderPage(); }
+  if (e.target.closest("[data-alt]") && cell.state !== "reading") openAlt(+t.dataset.i);
+});
+$("prGrid").addEventListener("change", e => {
+  const t = e.target.closest(".pt"); if (!t || e.target.dataset.f !== "printing") return;
+  page.cells[+t.dataset.i].printing = e.target.value; renderPage();
+});
+function closePage() { page = null; $("pageReview").hidden = true; $("altSheet").hidden = true; if (pageFiles.length) nextPageFile(); }
+$("prCancel").onclick = () => { if (confirm("Throw away this page's results?")) closePage(); };
+$("prAdd").onclick = () => {
+  let n = 0;
+  for (const cell of page.cells) if (cell.pick && cell.qty > 0) { addCard(cell.pick, cell.printing, cell.qty, true); n += cell.qty; }
+  save(); toast(`Added ${n} cards from this page`);
+  try { navigator.vibrate && navigator.vibrate([30, 40, 30]); } catch {}
+  closePage();
+};
+
+// ----- pick a different card for one pocket -----
+let altIdx = -1;
+function openAlt(i) {
+  altIdx = i; const cell = page.cells[i];
+  $("altShot").src = cell.thumb; $("altSearch").value = "";
+  renderAlt(cell.list); $("altSheet").hidden = false;
+}
+function renderAlt(list) {
+  $("altList").innerHTML = list.length ? list.map((x, i) => candHtml(x, i, "alt")).join("") : `<p class="hint">No guesses. Type the name or number above.</p>`;
+}
+$("altSearch").addEventListener("input", e => { const q = e.target.value.trim(); renderAlt(q ? manualSearch(q) : page.cells[altIdx].list); });
+$("altList").addEventListener("click", e => {
+  const cand = e.target.closest(".cand"); if (!cand) return; const p = e.target.closest("[data-p]");
+  const cell = page.cells[altIdx];
+  setPick(cell, byId.get(+cand.dataset.id), p ? p.dataset.p : null); cell.state = "sure";
+  $("altSheet").hidden = true; renderPage();
+});
+$("altEmpty").onclick = () => { const cell = page.cells[altIdx]; cell.pick = null; cell.qty = 0; cell.state = "empty"; $("altSheet").hidden = true; renderPage(); };
+$("altClose").onclick = () => $("altSheet").hidden = true;
+
+// ----- full-resolution photo from the phone's own camera app -----
+$("btnShot").onclick = () => $("shot").click();
+$("shot").onchange = e => { const f = [...e.target.files]; e.target.value = ""; if (!f.length) return;
+  if (layout().page) addFiles(f);
+  else for (const file of f) enqueue(null, async () => { const b = await createImageBitmap(file, {imageOrientation: "from-image"}); const it = queue.find(i => i.status === "reading card…"); if (it) { it.thumb = thumbOf(b, b.width, b.height); renderQueue(); } return ocrCard(b, b.width, b.height); });
+};
+updateLayoutUI();
 
 // ---------- manual search ----------
 let searchItem = null, sTimer = 0;
@@ -544,7 +900,7 @@ $("defCond").innerHTML = CONDITIONS.map(c => `<option>${c}</option>`).join("");
 $("defCond").value = store.get("defCond", "Near Mint"); $("defLang").value = store.get("defLang", "English");
 $("defCond").onchange = e => store.set("defCond", e.target.value); $("defLang").onchange = e => store.set("defLang", e.target.value);
 loadDb().then(pump).catch(e => { $("sDb").textContent = e.message; $("sDb").style.color = "var(--bad)"; });
-getWorker();  // warm up OCR in the background
+getSched();  // warm up OCR in the background
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 // reopen the camera automatically if it was already allowed
 navigator.permissions?.query({name: "camera"}).then(p => { if (p.state === "granted") startCam().catch(() => {}); }).catch(() => {});
