@@ -86,8 +86,9 @@ def main():
     old = {}
     if os.path.exists(EMB):
         z = np.load(EMB)
+        arrs = {r: z[r] for r in REGIONS}   # read each array once (z[r] re-reads the file every time)
         for i, cid in enumerate(z["ids"]):
-            old[int(cid)] = {r: z[r][i] for r in REGIONS}
+            old[int(cid)] = {r: arrs[r][i] for r in REGIONS}
     todo = [cid for cid in ids if cid not in old]
     print(f"{len(ids)} cards, {len(old)} fingerprints cached, {len(todo)} to do")
 
