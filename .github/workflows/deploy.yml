@@ -49,7 +49,7 @@ jobs:
       - name: Collect site files
         run: |
           mkdir -p _site/model
-          cp -r index.html vision.js manifest.json sw.js icons data _site/
+          cp -r index.html vision.js back.jpg manifest.json sw.js icons data _site/
           cp model/features.onnx _site/model/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

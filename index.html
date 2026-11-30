@@ -474,6 +474,7 @@ async function pictureCheck(r, photoSig) {
 }
 
 // ---------- identify a card: picture search over every card, OCR only when the picture isn't decisive ----------
+let NORMALIZE = true;   // even out lighting before the picture search (see normalizeColors)
 const PIC = {sure: .80, gap: .045, art: .93, groups: 6};   // tuned with tools/eval_verify.py (strict = no wrong picks seen)
 // Identify one card: 1) picture search over every card  2) keypoint check of the closest few artworks
 // 3) for reprints with the same artwork, look for each candidate's card number in the text.
@@ -483,6 +484,7 @@ async function identify(src, sw, sh, inset = 0, opts = {}) {
   const ix = sw * inset, iy = sh * inset, cw = Math.round(sw - 2 * ix), ch = Math.round(sh - 2 * iy);
   const card = document.createElement("canvas"); card.width = cw; card.height = ch;
   card.getContext("2d").drawImage(src, ix, iy, cw, ch, 0, 0, cw, ch);
+  if (opts.normalize !== false && NORMALIZE) normalizeColors(card);
   const q = await fingerprint(card, cw, ch), sims = await visualSearch(q);
   const idx = [];   // best 60 by picture
   for (let i = 0; i < sims.length; i++) if (idx.length < 60 || sims[i] > sims[idx[idx.length - 1]]) { idx.push(i); idx.sort((a, b) => sims[b] - sims[a]); if (idx.length > 60) idx.pop(); }
@@ -868,7 +870,9 @@ async function foilBurst(isPage, onMsg) {
   const n = samples[0].length;
   const stats = [];
   const results = Array.from({length: n}, (_, i) => { const k = foilKind(samples.map(s => s[i])); stats.push(foilKind.last); return k; });
-  return {results, stats, frames: samples.length};
+  // the same pockets read as if the page were upside down (decided later, once the cards are recognised)
+  const flipped = Array.from({length: n}, (_, i) => foilKind(samples.map(s => s[i]), true));
+  return {results, flipped, stats, frames: samples.length};
 }
 // match this frame's detected cards to the reference pockets (after removing the overall camera shift)
 function trackCells(ref, quads) {
@@ -899,7 +903,7 @@ function smallCard(sp, W, H, quad) {   // card -> W x H RGB, brightness-normalis
   for (let i = 0; i < out.length; i++) out[i] /= m;
   return out;
 }
-function foilKind(frames) {
+function foilKind(frames, flip = false) {
   // Block colour averages (robust to a pixel or two of jitter), as chromaticity (hue/saturation only),
   // so white sleeve glare counts much less than the rainbow shift of real foil.
   const {w, h} = FOIL, n = frames.length;
@@ -928,7 +932,8 @@ function foilKind(frames) {
     if (!vals.length) return 0;
     vals.sort((p, q) => p - q); return vals[vals.length >> 1];   // median block
   };
-  const art = blockVar(.12, .88, .14, .48, 3, 2), text = blockVar(.12, .88, .58, .86, 3, 2);
+  const art = flip ? blockVar(.12, .88, .52, .86, 3, 2) : blockVar(.12, .88, .14, .48, 3, 2);
+  const text = flip ? blockVar(.12, .88, .14, .42, 3, 2) : blockVar(.12, .88, .58, .86, 3, 2);
   let kind = "normal";
   if (art > FOIL.holo && art > FOIL.ratio * text) kind = "holo";
   else if (text > FOIL.rev && text > FOIL.ratio * art) kind = "reverse";
@@ -950,7 +955,7 @@ async function liveCapture(isPage) {
     await pageFromImage(cv, [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => [x * k, y * k]), fitGrid(quads, cols, rows, cv.width, cv.height));
     if (res && page) {
       page.foilMsg = res.results ? "✨ Foil check done: suggestions are marked ✨." : res.why === "no tilt" ? "✨ No tilt seen, so foil wasn't checked." : "✨ Foil check: lost track of the page.";
-      if (res.results) applyFoil(res.results); else renderPage();
+      if (res.results) page.foilRes = res; renderPage();   // applied once the page orientation is known
     }
     return;
   }
@@ -960,18 +965,22 @@ async function liveCapture(isPage) {
   const card = warpQuad(cv, big, 630, 880, PAD);
   let foil = null;
   if ($("foilChk").checked) { const res = await foilBurst(false, liveMsg); foil = res.results ? res.results[0] : null; }
-  enqueue(thumbOf(card, card.width, card.height), async () => { const r = await identify(card, card.width, card.height, PAD / (1 + 2 * PAD)); r.foil = foil; return r; });
+  enqueue(thumbOf(card, card.width, card.height), async () => { const up = await uprightCard(card); const r = await identify(up, up.width, up.height, PAD / (1 + 2 * PAD)); r.foil = foil; return r; });
 }
 // a single-card photo: find the card in it if we can, otherwise use the whole picture
 async function identifyPhoto(cv) {
   try {
     const quads = await detectCards(cv, cv.width, cv.height, 1000), fa = cv.width * cv.height;
     const big = quads.filter(q => quadArea(q) > fa * .15).sort((a, b) => quadArea(b) - quadArea(a))[0];
-    if (big) { const card = warpQuad(cv, big, 630, 880, PAD); return identify(card, card.width, card.height, PAD / (1 + 2 * PAD)); }
+    if (big) { const card = await uprightCard(warpQuad(cv, big, 630, 880, PAD)); return identify(card, card.width, card.height, PAD / (1 + 2 * PAD)); }
   } catch (e) { console.warn(e); }
   return identify(cv, cv.width, cv.height);
 }
 
+// a single card cut out of a photo: turn it the right way up (a card held sideways may come out upside down)
+async function uprightCard(card) {
+  try { const f = await cardFacts(card, PAD / (1 + 2 * PAD), true); return f.flip ? rot180(card) : card; } catch (e) { console.warn(e); return card; }
+}
 function thumbOf(src, w, h) { const t = document.createElement("canvas"); t.width = 180; t.height = Math.round(180 * h / w); t.getContext("2d").drawImage(src, 0, 0, t.width, t.height); return t.toDataURL("image/jpeg", .7); }
 
 // ---------- photos ----------
@@ -1085,6 +1094,7 @@ async function pageFromImage(cv, fallbackQuad, grid) {
   if (!grid) {
     try { grid = fitGrid(await detectCards(cv, cv.width, cv.height, 1000), cols, rows, cv.width, cv.height); } catch (e) { console.warn(e); grid = null; }
   }
+  if (grid) try { grid = snapGuessed(cv, await refineGuessed(cv, grid)); } catch (e) { console.warn(e); }
   if (!grid || grid.found < Math.max(2, Math.ceil(n * .34))) return openEditor(cv, fallbackQuad);
   const sp = cv.getContext("2d", {willReadFrequently: true}).getImageData(0, 0, cv.width, cv.height).data;
   const cells = grid.cells.map(q => warpQuadData(sp, cv.width, cv.height, q, 630, 880, PAD));
@@ -1154,7 +1164,13 @@ function startPage(canvases, cols, rows, extra = {}) {
   $("prGrid").style.setProperty("--cols", cols);
   $("pageReview").hidden = false; renderPage();
   const pg = page, t0 = performance.now();
-  Promise.all(pg.cells.map(async cell => {
+  (async () => {
+    try { await orientPage(pg); } catch (e) { console.warn("orientation check failed", e); }
+    if (page === pg) renderPage();
+  })().then(async () => {
+    if (pg.foilRes && page === pg) applyFoil(pg.flipped ? pg.foilRes.flipped : pg.foilRes.results);
+  }).then(() => Promise.all(pg.cells.map(async cell => {
+    if (cell.state === "back" || cell.state === "blank") { cell.canvas = null; return; }
     try {
       const r = await identify(cell.canvas, cell.canvas.width, cell.canvas.height, PAD / (1 + 2 * PAD));
       cell.list = r.list;
@@ -1163,7 +1179,66 @@ function startPage(canvases, cols, rows, extra = {}) {
     } catch (e) { console.error(e); cell.state = "empty"; }
     cell.canvas = null;
     if (page === pg) renderPage();
-  })).then(() => { if (page === pg) { pg.secs = ((performance.now() - t0) / 1000).toFixed(0); renderPage(); } });
+  }))).then(() => { if (page === pg) { pg.secs = ((performance.now() - t0) / 1000).toFixed(0); renderPage(); } });
+}
+// ----- page orientation + card backs -----
+// A binder held sideways (or upside down) gives sideways/upside-down pockets. Cards are always cut out
+// upright-or-upside-down; the picture search tells which: the right way up matches a real card far better.
+function rot180(src) {
+  const o = document.createElement("canvas"); o.width = src.width; o.height = src.height;
+  const g = o.getContext("2d"); g.translate(o.width, o.height); g.rotate(Math.PI); g.drawImage(src, 0, 0); return o;
+}
+function cardOf(src, inset) {   // the card itself, without the margin around a pocket cut-out
+  const ix = src.width * inset, iy = src.height * inset, cw = Math.round(src.width - 2 * ix), ch = Math.round(src.height - 2 * iy);
+  const c = document.createElement("canvas"); c.width = cw; c.height = ch;
+  c.getContext("2d").drawImage(src, ix, iy, cw, ch, 0, 0, cw, ch); return c;
+}
+const bestSim = sims => { let m = -1; for (let i = 0; i < sims.length; i++) if (sims[i] > m) m = sims[i]; return m; };
+let backP = null;
+function backPrint() {   // fingerprint of the Pokémon card back
+  return backP || (backP = (async () => {
+    const img = new Image(); img.src = "back.jpg"; await img.decode();
+    return fingerprint(img, img.naturalWidth, img.naturalHeight);
+  })().catch(e => { backP = null; throw e; }));
+}
+const BACK_SIM = .6;   // card backs score ~.8-.9 against the reference, real cards below ~.3
+// an empty pocket: almost no detail and little colour (cards always have text, borders and art)
+function isBlank(card) {
+  const s = document.createElement("canvas"); s.width = 63; s.height = 88;
+  const g = s.getContext("2d", {willReadFrequently: true}); g.drawImage(card, 0, 0, 63, 88);
+  const d = g.getImageData(0, 0, 63, 88).data, L = new Float32Array(63 * 88);
+  let m = 0, sat = 0;
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) {
+    L[j] = .3 * d[i] + .59 * d[i + 1] + .11 * d[i + 2]; m += L[j];
+    const mx = Math.max(d[i], d[i + 1], d[i + 2]); sat += mx ? (mx - Math.min(d[i], d[i + 1], d[i + 2])) / mx : 0;
+  }
+  m /= L.length; sat /= L.length;
+  let gr = 0; for (let y = 0; y < 88; y++) for (let x = 1; x < 63; x++) gr += Math.abs(L[y * 63 + x] - L[y * 63 + x - 1]);
+  gr /= 88 * 62 * (m || 1);
+  return gr < .035 && sat < .18;
+}
+// returns {back, blank, flip}: a card back / an empty pocket / the card reads better turned 180 degrees
+async function cardFacts(src, inset, testFlip) {
+  const card = cardOf(src, inset);
+  if (isBlank(card)) return {blank: true, flip: false};
+  const q = await fingerprint(card, card.width, card.height);
+  let back = false; try { back = dot(q, await backPrint()) >= BACK_SIM; } catch (e) { console.warn(e); }
+  if (back || !testFlip) return {back, flip: false};
+  const r = rot180(card), q2 = await fingerprint(r, r.width, r.height);
+  const up = bestSim(await visualSearch(q)), down = bestSim(await visualSearch(q2));
+  return {back, flip: down > up + .02, margin: down - up};
+}
+async function orientPage(pg) {
+  const inset = PAD / (1 + 2 * PAD); let vote = 0, tested = 0;
+  for (const cell of pg.cells) {
+    if (!cell.canvas) continue;
+    const f = await cardFacts(cell.canvas, inset, tested < 4);
+    if (f.back) { cell.state = "back"; continue; }
+    if (f.blank) { cell.state = "blank"; continue; }
+    if (f.margin != null) { vote += f.margin; tested++; }
+  }
+  if (vote > 0.02) for (const cell of pg.cells) if (cell.canvas) { cell.canvas = rot180(cell.canvas); cell.thumb = thumbOf(cell.canvas, cell.canvas.width, cell.canvas.height); }
+  pg.flipped = vote > .02;
 }
 // A pocket holds a front card (cell.printing = its finish) plus any duplicates behind it.
 // cell.counts = {printing: how many}, e.g. {"Reverse Holofoil": 1, "Normal": 3}
@@ -1234,7 +1309,7 @@ function renderPage() {
     const c = cell.pick, pr = c && c.pr.find(p => p[0] === cell.printing);
     return `<div class="pt ${cell.state}" data-i="${i}">
       <div class="ptimg" data-alt>${c ? `<img class="m" src="${IMG(c.id)}"><img class="s" src="${cell.thumb}">` : `<img class="m" src="${cell.thumb}">`}
-        ${cell.state === "reading" ? `<div class="busy">reading…</div>` : !c ? `<div class="busy">no match<br>tap to search</div>` : ""}</div>
+        ${cell.state === "reading" ? `<div class="busy">reading…</div>` : cell.state === "back" ? `<div class="busy">card back<br>tap to search</div>` : cell.state === "blank" ? `<div class="busy">empty pocket<br>tap to search</div>` : !c ? `<div class="busy">no match<br>tap to search</div>` : ""}</div>
       <div class="nm">${c ? esc(baseName(c.n)) : "—"}</div>
       <div class="st">${c ? `${esc(c.num)} · ${esc(c.set.code || c.set.name)}${pr && pr[1] != null ? " · $" + pr[1].toFixed(2) : ""}` : "&nbsp;"}</div>
       ${c ? `<button class="prBtn ${printClass(cell.printing)} ${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "foil" : ""}" data-cycle title="Tap to switch the finish">${stackMode() ? "Front: " : ""}${cell.foil && cell.foil !== "normal" && !cell.userPrint ? "✨ " : ""}${esc(shortPrint(cell.printing))}${c.pr.length > 1 ? " ⇄" : ""}</button>` : `<button class="prBtn" disabled>—</button>`}

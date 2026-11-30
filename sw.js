@@ -1,12 +1,12 @@
 // Offline support: the app shell is cached on install; the card list is network-first
 // (so daily updates show up) and falls back to the cache; OCR files and card images
 // are cached the first time they are used.
-const VERSION = "v8";
+const VERSION = "v9";
 const P = "cardscanner-";  // the github.io origin is shared with other apps, so cache names are prefixed
-const SHELL = ["./", "index.html", "vision.js", "manifest.json", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
+const SHELL = ["./", "index.html", "vision.js", "back.jpg", "manifest.json", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(P + "shell-" + VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(P + "shell-" + VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, {cache: "reload"})))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(

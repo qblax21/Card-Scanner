@@ -19,6 +19,8 @@ It then opens full-screen like a normal app. After the first load it also works 
 
 **Photos (bulk)** works the same way with page photos from your gallery. The cards are found automatically.
 
+Sideways or upside-down pages are fine: the app works out which way up the cards are. Pockets showing a **card back** or an **empty pocket** are marked as such and skipped. Dim or yellow lamp light is evened out before matching, though good light still helps.
+
 ### One card at a time
 - Pick **one card at a time**, then just show cards to the camera one after another. Each card is scanned once when held steady, then it waits for the next one.
 - Confident matches are added automatically. Otherwise tap the right card, or a printing chip (Norm / Rev / Holo) to add it as that printing.
@@ -41,6 +43,7 @@ A photo can't show which finish a card is (Normal and Reverse Holo share one TCG
 - **✨ Foil check (beta):** after the shot, tilt the phone slowly for a second. Foil shifts colour as the light angle changes and ink doesn't: changes in the artwork suggest **Holo**, changes everywhere except the artwork suggest **Reverse**. Suggestions are marked ✨ and you can tap to change them. Tested only on simulated foil so far (84% right on unseen test pages), so check the ✨ ones.
 
 ### How cards are recognized
+0. **Clean-up.** Pockets the first pass missed are searched again close up and snapped onto the card's edges; colours are evened out; the page is turned the right way up (whichever way matches real cards better); card backs and empty pockets are set aside.
 1. **Picture search.** Every TCGplayer card image has a fingerprint (MobileNetV2 features, `build_index.py`). The photo's fingerprint is compared against all ~27,000.
 2. **Keypoint check.** When the top artworks are close, fine details are matched between the photo and each candidate image (ORB + RANSAC).
 3. **Number check.** When the same artwork exists in several sets (reprints), the text reader looks for each candidate's card number.

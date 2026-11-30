@@ -161,3 +161,31 @@ window.foilTest = async (seed, kinds, opts = {}) => {
   return {why: res.why, frames: res.frames, ok: kinds.filter((k, i) => res.results && res.results[i] === k).length + "/" + kinds.length,
     cells: kinds.map((k, i) => `${k}->${res.results ? res.results[i] : "-"} art=${st[i]?.art?.toFixed(3)} text=${st[i]?.text?.toFixed(3)}`)};
 };
+// Whole app pipeline (detect -> refine/snap -> orientation/backs -> identify) on a synthetic page, optionally
+// turned by rot x 90 degrees. Order-free scoring: the picks are compared with the true cards as a multiset.
+window.e2ePipe = async (nPages, seed0 = 500, rot = 0, opts = {}) => {
+  let n = 0, ok = 0, sure = 0, sureWrong = 0, t = 0, flips = 0; const miss = [];
+  for (let s = seed0; s < seed0 + nPages; s++) {
+    const p = await TP.make(s, opts), src = p.canvas;
+    const cv = document.createElement('canvas'), odd = rot % 2;
+    cv.width = odd ? src.height : src.width; cv.height = odd ? src.width : src.height;
+    const g = cv.getContext('2d'); g.translate(cv.width / 2, cv.height / 2); g.rotate(rot * Math.PI / 2); g.drawImage(src, -src.width / 2, -src.height / 2);
+    const t0 = performance.now(); page = null;
+    await pageFromImage(cv, [[0, 0], [cv.width, 0], [cv.width, cv.height], [0, cv.height]]);
+    if (!page) { $("pageEdit").hidden = true; n += p.truth.filter(Boolean).length; miss.push(s + ': editor'); continue; }
+    while (page.cells.some(c => c.state === 'reading')) await new Promise(r => setTimeout(r, 200));
+    t += performance.now() - t0; flips += !!page.flipped;
+    const want = p.truth.filter(Boolean).map(x => x.id);
+    n += want.length;
+    const left = [...want];
+    for (const c of page.cells) {
+      if (!c.pick) continue;
+      const k = left.indexOf(c.pick.id);
+      if (k >= 0) { ok++; left.splice(k, 1); if (c.state === 'sure') sure++; }
+      else { if (c.state === 'sure') { sure++; sureWrong++; } miss.push(`${s}: got ${c.pick.n} ${c.pick.num} [${c.state}]`); }
+    }
+    left.forEach(id => miss.push(`${s}: missed ${byId.get(id).n} ${byId.get(id).num}`));
+    $("pageReview").hidden = true;
+  }
+  return {rot, cards: n, exact: (100 * ok / n).toFixed(1) + '%', sure: (100 * sure / n).toFixed(0) + '%', sureButWrong: sureWrong, flippedPages: flips, secPerPage: (t / nPages / 1000).toFixed(1), miss: miss.slice(0, 12)};
+};

@@ -86,6 +86,23 @@ async function fingerprint(card, cw, ch) {
   return q;
 }
 
+// Even out the light: stretch each colour channel to its 1-99% range. Undoes dim rooms and yellow
+// lamp light (the reference pictures are clean scans), barely changes a well-lit photo.
+function normalizeColors(c) {
+  const g = c.getContext("2d", {willReadFrequently: true}), im = g.getImageData(0, 0, c.width, c.height), d = im.data, n = d.length / 4;
+  const luts = [];
+  for (let ch = 0; ch < 3; ch++) {
+    const h = new Uint32Array(256); for (let i = ch; i < d.length; i += 4) h[d[i]]++;
+    let lo = 0, hi = 255, acc = 0;
+    for (let v = 0; v < 256; v++) { acc += h[v]; if (acc < n * .01) lo = v; if (acc < n * .99) hi = v; }
+    const lut = new Uint8ClampedArray(256), k = 255 / Math.max(16, hi - lo);   // (never blow up a nearly flat channel)
+    for (let v = 0; v < 256; v++) lut[v] = (v - lo) * k;
+    luts.push(lut);
+  }
+  for (let i = 0; i < d.length; i += 4) { d[i] = luts[0][d[i]]; d[i + 1] = luts[1][d[i + 1]]; d[i + 2] = luts[2][d[i + 2]]; }
+  g.putImageData(im, 0, 0); return c;
+}
+
 // cosine similarity of q against every card
 async function visualSearch(q) {
   const V = await getVision(), {X, dim, n, inv} = V, sims = new Float32Array(n);
@@ -133,12 +150,14 @@ const quadCenter = q => [q.reduce((a, p) => a + p[0], 0) / 4, q.reduce((a, p) =>
 function quadArea(q) { let s = 0; for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; s += a[0] * b[1] - b[0] * a[1]; } return Math.abs(s) / 2; }
 
 // Find card-shaped quads. src: canvas/video, sw/sh its size. Returns quads in src pixels.
-async function detectCards(src, sw, sh, maxSide = 720) {
+// region: optional [x, y, w, h] of src to search (results are still in src pixels)
+async function detectCards(src, sw, sh, maxSide = 720, region = null) {
   const {cv} = await getCV();
-  const k = Math.min(1, maxSide / Math.max(sw, sh));
-  const w = Math.round(sw * k), h = Math.round(sh * k);
+  const [rx, ry, rw, rh] = region || [0, 0, sw, sh];
+  const k = Math.min(1, (maxSide || 720) / Math.max(rw, rh));
+  const w = Math.round(rw * k), h = Math.round(rh * k);
   const can = document.createElement("canvas"); can.width = w; can.height = h;
-  can.getContext("2d", {willReadFrequently: true}).drawImage(src, 0, 0, sw, sh, 0, 0, w, h);
+  can.getContext("2d", {willReadFrequently: true}).drawImage(src, rx, ry, rw, rh, 0, 0, w, h);
   const img = cv.imread(can), gray = new cv.Mat(), edges = new cv.Mat(), tmp = new cv.Mat();
   const found = [], extra = [];
   try {
@@ -163,10 +182,13 @@ async function detectCards(src, sw, sh, maxSide = 720) {
       for (let i = 0; i < contours.size(); i++) {
         const c = contours.get(i), area = cv.contourArea(c);
         if (area < frameArea / 250 || area > frameArea * .97) { c.delete(); continue; }
+        // the outline as-is, and its convex hull (a card edge with a dent from glare or the card behind it)
+        const hull = new cv.Mat(); cv.convexHull(c, hull, false, true);
+        for (const shape of [c, hull]) {
         const approx = new cv.Mat();
-        cv.approxPolyDP(c, approx, .03 * cv.arcLength(c, true), true);
+        cv.approxPolyDP(shape, approx, .03 * cv.arcLength(shape, true), true);
         if (approx.rows === 4 && cv.isContourConvex(approx)) {
-          const pts = []; for (let j = 0; j < 4; j++) pts.push([approx.data32S[j * 2] / k, approx.data32S[j * 2 + 1] / k]);
+          const pts = []; for (let j = 0; j < 4; j++) pts.push([rx + approx.data32S[j * 2] / k, ry + approx.data32S[j * 2 + 1] / k]);
           const q = orderQuad(pts);
           const wTop = dist(q[0], q[1]), wBot = dist(q[3], q[2]), hL = dist(q[0], q[3]), hR = dist(q[1], q[2]);
           const ww = (wTop + wBot) / 2, hh = (hL + hR) / 2;
@@ -177,7 +199,9 @@ async function detectCards(src, sw, sh, maxSide = 720) {
             found.push({q: ww > hh ? [q[3], q[0], q[1], q[2]] : q, area: quadArea(q)});
           }
         }
-        approx.delete(); c.delete();
+        approx.delete();
+        }
+        hull.delete(); c.delete();
       }
       contours.delete(); hier.delete();
     }
@@ -206,6 +230,7 @@ function pickCards(found) {
   return cards.map(c => c.q);
 }
 
+let GRID_NEIGHBOURS = true;
 // Place found cards into a rows x cols grid; predict the missing pockets.
 // Returns {cells: [quad|null x rows*cols], found: n} or null.
 function fitGrid(quads, cols, rows, imgW = 0, imgH = 0) {
@@ -287,8 +312,86 @@ function fitGrid(quads, cols, rows, imgW = 0, imgH = 0) {
     return Math.abs(Math.min(ww, hh) / Math.max(ww, hh) - CARD_RATIO) < .12 && a > meanArea * .55 && a < meanArea * 1.8;
   };
   if (H && !cells.every((q, i) => q || cardLike(viaH(i)))) H = null;
-  const predicted = cells.map((q, i) => q || (H ? viaH(i) : affine(i)));
+  // Cards sit loosely in their pockets, so the page-wide grid drifts near the far corners. A pocket next to
+  // found cards gets the grid's guess, moved by how far those neighbours sit from where the grid put them.
+  const base = i => H ? viaH(i) : affine(i);
+  const viaNeighbours = i => {
+    const cc = i % cols, rr = Math.floor(i / cols), b = base(i), off = [0, 1, 2, 3].map(() => [0, 0]); let k = 0;
+    for (const [dc, dr] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const c2 = cc + dc, r2 = rr + dr, j = r2 * cols + c2;
+      if (c2 < 0 || r2 < 0 || c2 >= cols || r2 >= rows || !cells[j]) continue;
+      const bj = base(j); cells[j].forEach((p, t) => { off[t][0] += p[0] - bj[t][0]; off[t][1] += p[1] - bj[t][1]; }); k++;
+    }
+    return k ? b.map((p, t) => [p[0] + off[t][0] / k, p[1] + off[t][1] / k]) : b;
+  };
+  const predicted = cells.map((q, i) => q || (GRID_NEIGHBOURS ? viaNeighbours(i) : base(i)));
   return {cells: predicted, found: m, guessed: cells.map(q => !q)};
+}
+
+// Pockets the page-wide search missed: look again in a close-up around each predicted spot
+// (a card with another card behind it, or low light, often only shows its edges at higher detail).
+async function refineGuessed(src, grid) {
+  if (!grid) return grid;
+  const known = grid.cells.filter((q, i) => !grid.guessed[i]);
+  const meanArea = known.reduce((a, q) => a + quadArea(q), 0) / (known.length || 1);
+  for (let i = 0; i < grid.cells.length; i++) {
+    if (!grid.guessed[i]) continue;
+    const q = grid.cells[i], xs = q.map(p => p[0]), ys = q.map(p => p[1]);
+    const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+    const x0 = Math.max(0, Math.min(...xs) - w * .3), y0 = Math.max(0, Math.min(...ys) - h * .3);
+    const x1 = Math.min(src.width, Math.max(...xs) + w * .3), y1 = Math.min(src.height, Math.max(...ys) + h * .3);
+    if (x1 - x0 < 20 || y1 - y0 < 20) continue;
+    let local; try { local = await detectCards(src, src.width, src.height, 0, [x0, y0, x1 - x0, y1 - y0]); } catch (e) { continue; }
+    const c = quadCenter(q), size = Math.sqrt(quadArea(q));
+    const best = local.map(l => ({l, d: dist(quadCenter(l), c), a: quadArea(l)}))
+      .filter(o => o.d < size * .3 && o.a > meanArea * .7 && o.a < meanArea * 1.35)
+      .sort((a, b) => a.d - b.d)[0];
+    if (best) { grid.cells[i] = best.l; grid.guessed[i] = false; grid.found++; }
+  }
+  return grid;
+}
+
+// Slide a guessed pocket around (and resize it a little) until its outline sits on the strongest edges:
+// a card's border always makes a clear edge against the sleeve, the binder page or the card behind it.
+function snapGuessed(src, grid, maxSide = 900) {
+  if (!grid) return grid;
+  const k = Math.min(1, maxSide / Math.max(src.width, src.height)), W = Math.round(src.width * k), H = Math.round(src.height * k);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d", {willReadFrequently: true}); g.filter = "blur(1px)"; g.drawImage(src, 0, 0, W, H);
+  const d = g.getImageData(0, 0, W, H).data, L = new Float32Array(W * H);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) L[j] = .3 * d[i] + .59 * d[i + 1] + .11 * d[i + 2];
+  const at = (x, y) => { x = Math.max(0, Math.min(W - 1, x | 0)); y = Math.max(0, Math.min(H - 1, y | 0)); return L[y * W + x]; };
+  const score = q => {   // mean contrast across the 4 sides (outside vs inside)
+    const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4, sides = [];
+    for (let e = 0; e < 4; e++) {
+      let s = 0, n = 0;
+      const a = q[e], b = q[(e + 1) % 4], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      let nx = (b[1] - a[1]) / len, ny = -(b[0] - a[0]) / len;
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }   // point outwards
+      for (let t = .08; t < .93; t += .035) {
+        const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+        s += Math.abs(at(x + 2 * nx, y + 2 * ny) - at(x - 2 * nx, y - 2 * ny)); n++;
+      }
+      sides.push(s / n);
+    }
+    // a real outline is strong on all four sides (lines inside a card rarely are)
+    return (Math.min(...sides) + sides.reduce((a, b) => a + b) / 4) / 2;
+  };
+  for (let i = 0; i < grid.cells.length; i++) {
+    if (!grid.guessed[i]) continue;
+    const q0 = grid.cells[i].map(p => [p[0] * k, p[1] * k]), [cx, cy] = quadCenter(q0);
+    const u = [(q0[1][0] - q0[0][0] + q0[2][0] - q0[3][0]) / 2, (q0[1][1] - q0[0][1] + q0[2][1] - q0[3][1]) / 2];
+    const v = [(q0[3][0] - q0[0][0] + q0[2][0] - q0[1][0]) / 2, (q0[3][1] - q0[0][1] + q0[2][1] - q0[1][1]) / 2];
+    let best = null;
+    for (const sc of [.94, 1, 1.06]) for (let a = -.25; a <= .2501; a += .025) for (let b = -.25; b <= .2501; b += .025) {
+      const ox = a * u[0] + b * v[0], oy = a * u[1] + b * v[1];
+      const q = q0.map(p => [cx + (p[0] - cx) * sc + ox, cy + (p[1] - cy) * sc + oy]);
+      const sco = score(q) - Math.hypot(a, b) * 2;   // small pull towards the grid's guess
+      if (!best || sco > best.s) best = {s: sco, q};
+    }
+    grid.cells[i] = best.q.map(p => [p[0] / k, p[1] / k]);
+  }
+  return grid;
 }
 
 // Least-squares homography from point pairs (DLT with h33 = 1)
