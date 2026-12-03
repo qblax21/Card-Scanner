@@ -166,6 +166,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:4px;padd
   <button class="primary" id="btnExport">Export<span class="long"> Collectr CSV</span></button>
 </header>
 
+<div id="visionWarn" hidden style="position:fixed;left:8px;right:8px;top:calc(8px + env(safe-area-inset-top));z-index:50;background:#5a1d1d;color:#fff;border:1px solid #c44;border-radius:10px;padding:8px 10px;font-size:13px"></div>
 <main>
   <div class="col scanCol">
     <div class="box">
@@ -473,6 +474,17 @@ async function pictureCheck(r, photoSig) {
   return {...r, list: cands.slice(0, 40), all: null, confident};
 }
 
+// Picture matching is what makes scans accurate; if it can't start on this phone, say so plainly
+// (otherwise the app quietly falls back to reading text, which is much worse).
+let visionErr = null;
+function visionStatus(e, what = "picture matching") {
+  visionErr = e ? `${what} failed (${e.message || e})` : null;
+  const b = $("visionWarn"); if (!b) return;
+  b.hidden = !visionErr;
+  if (visionErr) b.innerHTML = `⚠️ ${esc(visionErr)}. Results will be poor. <button id="visionRetry">Retry</button> · please screenshot this for the developer.`;
+  const r = $("visionRetry"); if (r) r.onclick = () => { b.textContent = "Retrying…"; getVision().then(() => visionStatus(null), e2 => visionStatus(e2)); };
+  if (page) renderPage();
+}
 // ---------- identify a card: picture search over every card, OCR only when the picture isn't decisive ----------
 let NORMALIZE = true;   // even out lighting before the picture search (see normalizeColors)
 const PIC = {sure: .80, gap: .045, art: .93, groups: 6};   // tuned with tools/eval_verify.py (strict = no wrong picks seen)
@@ -480,7 +492,7 @@ const PIC = {sure: .80, gap: .045, art: .93, groups: 6};   // tuned with tools/e
 // 3) for reprints with the same artwork, look for each candidate's card number in the text.
 async function identify(src, sw, sh, inset = 0, opts = {}) {
   let V;
-  try { V = await getVision(); } catch (e) { console.warn("picture search unavailable, using text only", e); return ocrCard(src, sw, sh, inset); }
+  try { V = await getVision(); } catch (e) { console.warn("picture search unavailable, using text only", e); visionStatus(e); return ocrCard(src, sw, sh, inset); }
   const ix = sw * inset, iy = sh * inset, cw = Math.round(sw - 2 * ix), ch = Math.round(sh - 2 * iy);
   const card = document.createElement("canvas"); card.width = cw; card.height = ch;
   card.getContext("2d").drawImage(src, ix, iy, cw, ch, 0, 0, cw, ch);
@@ -736,7 +748,7 @@ async function startCam(deviceId) {
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = await navigator.mediaDevices.getUserMedia({video: deviceId ? {deviceId: {exact: deviceId}, width: {ideal: 3840}, height: {ideal: 2160}} : {width: {ideal: 3840}, height: {ideal: 2160}, facingMode: "environment"}});
   $("video").srcObject = stream; $("camMsg").hidden = true; $("btnSnap").disabled = false;
-  getCV().catch(() => {}); getVision().catch(() => {});   // start loading the detector and the picture search
+  getCV().catch(e => visionStatus(e, "card finder")); getVision().then(() => visionStatus(null), e => visionStatus(e));   // start loading the detector and the picture search
   startLive();
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
   const cur = stream.getVideoTracks()[0].getSettings().deviceId;

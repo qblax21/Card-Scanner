@@ -9,6 +9,7 @@
 const ORT_VER = "1.20.1";
 const CV_URL = "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js";
 
+const ok = r => { if (!r.ok) throw new Error(`${r.status} for ${r.url.split("/").pop()}`); return r; };
 function loadScript(src) {
   return new Promise((ok, bad) => {
     const s = document.createElement("script"); s.src = src; s.async = true;
@@ -18,19 +19,23 @@ function loadScript(src) {
 }
 
 // ---------------- fingerprints ----------------
-let visionP = null;
+let visionP = null, visionStep = "";
 function getVision() {
   if (!visionP) visionP = (async () => {
+    visionStep = "loading the matcher";
     if (!window.ort) await loadScript(`https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/ort.min.js`);
     ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    visionStep = "downloading the card pictures index";
     const url = (k, p) => typeof dataUrl === "function" ? dataUrl(k, p) : p;
     const [modelBuf, meta, idx, pca] = await Promise.all([
-      fetch(await url("model", "model/features.onnx")).then(r => r.arrayBuffer()),
-      fetch(await url("ids", "data/index.json")).then(r => r.json()),
-      fetch(await url("index", "data/index.bin")).then(r => r.arrayBuffer()),
-      fetch(await url("pca", "data/pca.bin")).then(r => r.arrayBuffer())]);
+      fetch(await url("model", "model/features.onnx")).then(ok).then(r => r.arrayBuffer()),
+      fetch(await url("ids", "data/index.json")).then(ok).then(r => r.json()),
+      fetch(await url("index", "data/index.bin")).then(ok).then(r => r.arrayBuffer()),
+      fetch(await url("pca", "data/pca.bin")).then(ok).then(r => r.arrayBuffer())]);
+    visionStep = "starting the matcher";
     const sess = await ort.InferenceSession.create(modelBuf, {executionProviders: ["wasm"], graphOptimizationLevel: "all"});
+    visionStep = "unpacking the index";
     const F = meta.feat, D = meta.dims, raw = new Float32Array(pca), mats = [];
     let off = 0;
     for (const _ of meta.regions) { mats.push({mu: raw.subarray(off, off + F), P: raw.subarray(off + F, off + F + F * D)}); off += F + F * D; }
@@ -38,8 +43,13 @@ function getVision() {
     const inv = new Float32Array(n);
     for (let i = 0; i < n; i++) { let s = 0; for (let j = i * dim, e = j + dim; j < e; j++) s += X[j] * X[j]; inv[i] = 1 / (Math.sqrt(s) || 1); }
     const row = new Map(meta.ids.map((id, i) => [id, i]));
+    if (X.length !== n * dim) throw new Error(`index size mismatch (${X.length} vs ${n}x${dim})`);
+    visionStep = "ready";
     return {sess, meta, mats, X, dim, n, inv, row};
-  })();
+  })().catch(e => {
+    visionP = null;   // try again next time instead of staying broken
+    const err = new Error(`${visionStep}: ${e && e.message || e}`); err.cause = e; throw err;
+  });
   return visionP;
 }
 
