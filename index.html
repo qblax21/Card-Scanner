@@ -812,15 +812,20 @@ async function liveTick() {
   if (idle) { drawOverlay([]); liveMsg(""); live.steady = 0; live.timer = setTimeout(liveTick, 300); return; }
   try {
     const {cols, rows, page: isPage} = layout(), n = cols * rows;
+    if (isPage) {
+      const r = await liveStep(v, v.videoWidth, v.videoHeight, live);
+      $("guide").classList.toggle("dim", r.shown.length > 0);
+      drawOverlay(r.shown, r.guessed); liveMsg(r.msg);
+      if (r.capture && $("autoCap").checked && Date.now() - live.last > 1500) {
+        live.steady = 0; live.last = Date.now();
+        await liveCapture(true);
+      }
+      live.timer = setTimeout(liveTick, 60);
+      return;
+    }
     const quads = await detectCards(v, v.videoWidth, v.videoHeight, 480);
     let shown = [], guessed = null, ready = false, key = null;
-    if (isPage) {
-      const grid = fitGrid(quads, cols, rows, v.videoWidth, v.videoHeight);
-      if (grid && grid.found >= Math.max(2, Math.ceil(n * .34))) {
-        shown = grid.cells; guessed = grid.guessed; key = grid.cells; ready = true;
-        liveMsg(`Found ${grid.found}/${n} cards — hold steady`);
-      } else liveMsg(quads.length ? `Found ${quads.length}/${n} — fit the whole page in view` : "Point at a binder page");
-    } else {
+    {
       // the biggest card near the middle
       const fa = v.videoWidth * v.videoHeight;
       const big = quads.filter(q => quadArea(q) > fa * .08).sort((a, b) => quadArea(b) - quadArea(a))[0];
@@ -841,6 +846,39 @@ async function liveTick() {
     }
   } catch (e) { console.warn(e); }
   live.timer = setTimeout(liveTick, 90);
+}
+// One look at the camera for a binder page: find the cards, fit the grid, and decide whether the page has
+// been held steady long enough to scan. st keeps {prev, steady, miss, last} between looks.
+// Forgiving on purpose: a hand-held phone wobbles and single pockets flicker in and out of detection, so
+// steadiness is the median movement of all pockets (not the worst one), and one bad look costs a step
+// instead of starting over.
+const LOCK = {old: false, side: 640, move: .02, need: 3, keep: 2};
+async function liveStep(src, w, h, st) {
+  const {cols, rows} = layout(), n = cols * rows;
+  const quads = await detectCards(src, w, h, LOCK.old ? 480 : LOCK.side);
+  const grid = fitGrid(quads, cols, rows, w, h);
+  const good = grid && grid.found >= Math.max(2, Math.ceil(n * .34));
+  if (!good) {
+    // keep the last grid on screen for a moment instead of flickering
+    if (!LOCK.old && st.lastGrid && (st.miss = (st.miss || 0) + 1) <= LOCK.keep) {
+      st.steady = Math.max(0, st.steady - 1);
+      return {shown: st.lastGrid.cells, guessed: st.lastGrid.guessed, found: grid ? grid.found : 0, msg: `Found ${st.lastGrid.found}/${n} cards — hold steady`};
+    }
+    st.prev = st.lastGrid = null; st.steady = 0;
+    return {shown: [], guessed: null, found: grid ? grid.found : quads.length,
+            msg: quads.length ? `Found ${quads.length}/${n} — fit the whole page in view` : "Point at a binder page"};
+  }
+  st.miss = 0;
+  const centers = grid.cells.map(quadCenter);
+  if (st.prev && st.prev.length === centers.length) {
+    const moves = centers.map((c, i) => dist(c, st.prev[i])).sort((a, b) => a - b);
+    const moved = LOCK.old ? Math.max(...grid.cells.flatMap((q, i) => q.map((p, j) => dist(p, st.prevCells[i][j])))) : moves[moves.length >> 1];
+    st.steady = moved < Math.max(w, h) * (LOCK.old ? .015 : LOCK.move) ? st.steady + 1 : LOCK.old ? 0 : Math.max(0, st.steady - 1);
+  } else st.steady = 0;
+  st.prev = centers; st.prevCells = grid.cells; st.lastGrid = grid;
+  const capture = st.steady >= LOCK.need;
+  return {shown: grid.cells, guessed: grid.guessed, found: grid.found, capture,
+          msg: capture ? "Scanning…" : `Found ${grid.found}/${n} cards — hold steady ${"●".repeat(st.steady)}${"○".repeat(Math.max(0, LOCK.need - st.steady))}`};
 }
 // ----- foil check (beta): watch how each card's colours change while the phone tilts -----
 // Foil reflects differently as the angle changes; printed ink doesn't. Holo = the artwork changes,

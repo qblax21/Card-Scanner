@@ -150,6 +150,7 @@ function getCV() {
 }
 
 const CARD_RATIO = 63 / 88;
+let SKEW_MAX = 1.18;   // max ratio between opposite sides of one card outline
 function orderQuad(pts) {   // -> TL, TR, BR, BL
   const c = pts.reduce((a, p) => [a[0] + p[0] / 4, a[1] + p[1] / 4], [0, 0]);
   const s = [...pts].sort((a, b) => Math.atan2(a[1] - c[1], a[0] - c[0]) - Math.atan2(b[1] - c[1], b[0] - c[0]));
@@ -175,7 +176,8 @@ async function detectCards(src, sw, sh, maxSide = 720, region = null) {
   try {
     cv.cvtColor(img, gray, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
-    const frameArea = w * h;
+    const frameArea = w * h, gd = gray.data;
+    var atGray = (x, y) => gd[Math.max(0, Math.min(h - 1, y | 0)) * w + Math.max(0, Math.min(w - 1, x | 0))];
     // two edge maps: Canny catches crisp borders, adaptive threshold catches low-contrast ones
     const maps = [];
     cv.Canny(gray, edges, 30, 90); const kern = cv.Mat.ones(3, 3, cv.CV_8U);
@@ -205,10 +207,12 @@ async function detectCards(src, sw, sh, maxSide = 720, region = null) {
           const wTop = dist(q[0], q[1]), wBot = dist(q[3], q[2]), hL = dist(q[0], q[3]), hR = dist(q[1], q[2]);
           const ww = (wTop + wBot) / 2, hh = (hL + hR) / 2;
           const ratio = Math.min(ww, hh) / Math.max(ww, hh);
-          const skew = Math.max(wTop, wBot) / Math.min(wTop, wBot) + Math.max(hL, hR) / Math.min(hL, hR);
-          if (Math.abs(ratio - CARD_RATIO) < .085 && skew < 2.5) {
+          const sw = Math.max(wTop, wBot) / Math.min(wTop, wBot), sh2 = Math.max(hL, hR) / Math.min(hL, hR);
+          // opposite sides about equal: perspective on a single card is mild, a lopsided shape is a bad outline
+          if (Math.abs(ratio - CARD_RATIO) < .085 && sw < SKEW_MAX && sh2 < SKEW_MAX) {
             // landscape-detected card (rotated 90deg) -> keep portrait order
-            found.push({q: ww > hh ? [q[3], q[0], q[1], q[2]] : q, area: quadArea(q)});
+            const qs = ww > hh ? [q[3], q[0], q[1], q[2]] : q;
+            found.push({q: qs, area: quadArea(q), edge: outlineScore(atGray, qs.map(([x, y]) => [(x - rx) * k, (y - ry) * k]))});
           }
         }
         approx.delete();
@@ -236,7 +240,10 @@ function pickCards(found) {
     if (f.area < bestArea * .6 || f.area > bestArea * 1.45) continue;
     const c = quadCenter(f.q), size = Math.sqrt(f.area);
     const dup = cards.find(g => dist(quadCenter(g.q), c) < size * .35);
-    if (dup) { if (f.area > dup.area) { dup.q = f.q; dup.area = f.area; } continue; }   // keep the outer edge
+    // two outlines of the same card: keep the one that sits better on real edges (not just the bigger one:
+    // a convex hull can swallow a bit of the neighbour)
+    // (never the card's inner border, which is clearly smaller: area under 85%)
+    if (dup) { if ((f.edge ?? 0) > (dup.edge ?? 0) * 1.05 && f.area > dup.area * .85) { dup.q = f.q; dup.area = f.area; dup.edge = f.edge; } continue; }
     cards.push(f);
   }
   return cards.map(c => c.q);
@@ -363,6 +370,23 @@ async function refineGuessed(src, grid) {
   return grid;
 }
 
+// How well a quad's outline sits on real edges: contrast across each of the 4 sides (outside vs inside),
+// combining the weakest side and the average (a real card outline is strong all round). at(x, y) = brightness.
+function outlineScore(at, q) {
+  const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4, sides = [];
+  for (let e = 0; e < 4; e++) {
+    let s = 0, n = 0;
+    const a = q[e], b = q[(e + 1) % 4], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    let nx = (b[1] - a[1]) / len, ny = -(b[0] - a[0]) / len;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }   // point outwards
+    for (let t = .08; t < .93; t += .035) {
+      const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+      s += Math.abs(at(x + 2 * nx, y + 2 * ny) - at(x - 2 * nx, y - 2 * ny)); n++;
+    }
+    sides.push(s / n);
+  }
+  return (Math.min(...sides) + sides.reduce((a, b) => a + b) / 4) / 2;
+}
 // Slide a guessed pocket around (and resize it a little) until its outline sits on the strongest edges:
 // a card's border always makes a clear edge against the sleeve, the binder page or the card behind it.
 function snapGuessed(src, grid, maxSide = 900) {
@@ -373,22 +397,7 @@ function snapGuessed(src, grid, maxSide = 900) {
   const d = g.getImageData(0, 0, W, H).data, L = new Float32Array(W * H);
   for (let i = 0, j = 0; i < d.length; i += 4, j++) L[j] = .3 * d[i] + .59 * d[i + 1] + .11 * d[i + 2];
   const at = (x, y) => { x = Math.max(0, Math.min(W - 1, x | 0)); y = Math.max(0, Math.min(H - 1, y | 0)); return L[y * W + x]; };
-  const score = q => {   // mean contrast across the 4 sides (outside vs inside)
-    const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4, sides = [];
-    for (let e = 0; e < 4; e++) {
-      let s = 0, n = 0;
-      const a = q[e], b = q[(e + 1) % 4], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      let nx = (b[1] - a[1]) / len, ny = -(b[0] - a[0]) / len;
-      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }   // point outwards
-      for (let t = .08; t < .93; t += .035) {
-        const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
-        s += Math.abs(at(x + 2 * nx, y + 2 * ny) - at(x - 2 * nx, y - 2 * ny)); n++;
-      }
-      sides.push(s / n);
-    }
-    // a real outline is strong on all four sides (lines inside a card rarely are)
-    return (Math.min(...sides) + sides.reduce((a, b) => a + b) / 4) / 2;
-  };
+  const score = q => outlineScore(at, q);
   for (let i = 0; i < grid.cells.length; i++) {
     if (!grid.guessed[i]) continue;
     const q0 = grid.cells[i].map(p => [p[0] * k, p[1] * k]), [cx, cy] = quadCenter(q0);

@@ -189,3 +189,26 @@ window.e2ePipe = async (nPages, seed0 = 500, rot = 0, opts = {}) => {
   }
   return {rot, cards: n, exact: (100 * ok / n).toFixed(1) + '%', sure: (100 * sure / n).toFixed(0) + '%', sureButWrong: sureWrong, flippedPages: flips, secPerPage: (t / nPages / 1000).toFixed(1), miss: miss.slice(0, 12)};
 };
+// Live lock-on test: a real page photo shown as video frames with hand shake (random drift + jitter),
+// running the same detect -> fitGrid -> steadiness check as liveTick. Returns per-frame found counts and
+// how many frames it took to lock on (steady for `need` ticks).
+window.lockBench = async (url, opts = {}) => {
+  let img = url; if (typeof url === 'string') { img = new Image(); img.src = url; await img.decode(); }
+  else img = {naturalWidth: url.width, naturalHeight: url.height, src: url}, img = Object.assign(url, {naturalWidth: url.width, naturalHeight: url.height});
+  const W = opts.w || 1440, H = opts.h || 1080, frames = opts.frames || 40, R = TP.rng ? TP.rng(opts.seed || 1) : Math.random;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const rnd = () => (opts.seed ? (Math.sin(opts.seed * 9301 + (lockBench.k = (lockBench.k || 0) + 1) * 49297) * 233280 % 1 + 1) % 1 : Math.random()) - .5;
+  let dx = 0, dy = 0, found = [], lockAt = -1, st = {prev: null, steady: 0};
+  for (let f = 0; f < frames; f++) {
+    dx = dx * .8 + rnd() * W * (opts.shake ?? .006); dy = dy * .8 + rnd() * H * (opts.shake ?? .006);   // slow drift + jitter
+    const sc = (opts.fill || .92) * Math.min(W / img.naturalWidth, H / img.naturalHeight);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#222'; g.fillRect(0, 0, W, H);
+    g.filter = opts.blur ? `blur(${(Math.abs(rnd()) * opts.blur).toFixed(1)}px)` : 'none';
+    g.drawImage(img, W / 2 - img.naturalWidth * sc / 2 + dx, H / 2 - img.naturalHeight * sc / 2 + dy, img.naturalWidth * sc, img.naturalHeight * sc);
+    g.filter = 'none';
+    const r = await liveStep(c, W, H, st);
+    found.push(r.found);
+    if (r.capture && lockAt < 0) { lockAt = f; if (!opts.all) break; }
+  }
+  return {lockAt, found: found.join(',')};
+};

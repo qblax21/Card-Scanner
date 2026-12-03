@@ -14,7 +14,7 @@ It then opens full-screen like a normal app. After the first load it also works 
 ### Binder pages (fastest)
 1. Pick **a binder page of 9 (3×3)** (or 12 / 4) at the top.
 2. Point the camera at the page. Cards get a **green outline** as they're found. **Dashed yellow** means a pocket it worked out from the grid.
-3. Hold steady for about half a second and it **scans by itself** (or tap **Scan page**).
+3. Hold roughly steady and it **scans by itself** once the dots fill up (●●●), or tap the camera view / **Scan page**. A little hand wobble is fine.
 4. Check the page: green = sure, yellow = double-check, grey = no match. Tap any picture to pick a different card or search, set the printing and **how many you have**, then tap **Add cards**. **Adjust** lets you place the page corners by hand if the grid was off.
 
 **Photos (bulk)** works the same way with page photos from your gallery. The cards are found automatically.
