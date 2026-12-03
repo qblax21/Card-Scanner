@@ -6,7 +6,9 @@
 //  * fitGrid(): turns the cards found on a binder page into a full rows x cols grid.
 "use strict";
 
-const ORT_VER = "1.20.1";
+// 1.18.0 is the last onnxruntime-web with a single-thread build. Newer versions only ship the threaded
+// build, whose up-front shared memory iPhones refuse ("RangeError: Out of memory").
+const ORT_VER = "1.18.0";
 const CV_URL = "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js";
 
 const ok = r => { if (!r.ok) throw new Error(`${r.status} for ${r.url.split("/").pop()}`); return r; };
@@ -23,9 +25,9 @@ let visionP = null, visionStep = "";
 function getVision() {
   if (!visionP) visionP = (async () => {
     visionStep = "loading the matcher";
-    if (!window.ort) await loadScript(`https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/ort.min.js`);
+    if (!window.ort) await loadScript(`https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/ort.wasm.min.js`);
     ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
-    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    ort.env.wasm.numThreads = 1;   // single-thread build: small memory, works on iPhone
     visionStep = "downloading the card pictures index";
     const url = (k, p) => typeof dataUrl === "function" ? dataUrl(k, p) : p;
     const [modelBuf, meta, idx, pca] = await Promise.all([
